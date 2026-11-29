@@ -21,6 +21,11 @@ export type PlaygroundProps = WithRouterProps & {
   hideNavigation?: boolean;
   menuSlot?: React.ReactNode;
   logoSlot?: React.ReactNode;
+  /**
+   * Leaves out the playground's own copyright strip, for a host that draws a
+   * footer of its own under the playground (the website's site footer).
+   */
+  hideFooter?: boolean;
   menuItemFactory?: BoardMenuItemFactory;
   onChangeBoardname?: (newName: string) => void;
   /**
@@ -65,6 +70,11 @@ export type PlaygroundInnerProps = {
   hideNavigation?: boolean;
   menuSlot?: React.ReactNode;
   logoSlot?: React.ReactNode;
+  /**
+   * Leaves out the playground's own copyright strip, for a host that draws a
+   * footer of its own under the playground (the website's site footer).
+   */
+  hideFooter?: boolean;
   menuItemFactory?: BoardMenuItemFactory;
   showShareBoardQRCodeURL: string | null;
   setShowShareBoardQRCodeURL: (url: string | null) => void;

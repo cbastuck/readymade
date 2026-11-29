@@ -83,6 +83,7 @@ function Playground(props: PlaygroundProps) {
         hideNavigation={props.hideNavigation}
         menuSlot={props.menuSlot}
         logoSlot={props.logoSlot}
+        hideFooter={props.hideFooter}
         menuItemFactory={props.menuItemFactory}
         showShareBoardQRCodeURL={showShareBoardQRCodeURL}
         setShowShareBoardQRCodeURL={setShowShareBoardQRCodeURL}

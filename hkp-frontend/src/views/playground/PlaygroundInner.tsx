@@ -189,7 +189,7 @@ export default function PlaygroundInner(props: PlaygroundInnerProps) {
                       />
                     </div>
 
-                    <ChromeFooter />
+                    {!props.hideFooter && <ChromeFooter />}
                     {props.children || null}
                   </div>
                 </RuntimeZoomProvider>
