@@ -90,7 +90,7 @@
           "mode": "Receive and Send",
           "extractIncomingData": true,
           "peerPath": "/",
-          "peerHost": "peerjs.hookitapp.com",
+          "peerHost": "peerjs.readymadeit.com",
           "peerSecure": true
         }
       },

@@ -31,7 +31,7 @@ explicitly says *this value has arrived, not departed*.
 ## Signalling, and what "no server" means
 
 WebRTC still needs a rendezvous to introduce two browsers — here
-`peerjs.hookitapp.com`. Once the connection is up, messages go directly between
+`peerjs.readymadeit.com`. Once the connection is up, messages go directly between
 the two peers and the signalling host sees none of them.
 
 If you would rather not depend on a public host,

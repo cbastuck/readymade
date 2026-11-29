@@ -115,7 +115,7 @@
         "state": {
           "host": "imap.gmail.com",
           "port": 993,
-          "username": "bstckbrln@gmail.com",
+          "username": "{{secret.gmail.user}}",
           "tls": true,
           "mailbox": "INBOX",
           "running": true,
@@ -533,9 +533,9 @@
                                 "mode": "envelope",
                                 "host": "smtp.gmail.com",
                                 "port": 465,
-                                "username": "bstckbrln@gmail.com",
+                                "username": "{{secret.gmail.user}}",
                                 "password": "{{secret.gmail.imap}}",
-                                "from": "bstckbrln@gmail.com",
+                                "from": "{{secret.gmail.user}}",
                                 "tls": true,
                                 "allowedRecipients": ["mail@cbastuck.de"]
                               }
@@ -718,7 +718,7 @@
       }
     ]
   },
-  "description": "Booking enquiries arrive as mail, are filed into conversations by their mail headers, and are read by a model into structured fields. When something required is missing, a second model turn drafts the follow-up email asking for it — and that draft waits for a person, because nothing is sent without approval. Everything lives in the board's own SQLite database (~/.hkp/node/db), so it survives a restart.\n\nTo drive the whole loop by hand: press 'File demo enquiry' (the Injector in runtime 0 holds a German test enquiry), then '1 · Extract', then '2 · Draft follow-up'. Or type your own text into the field beside them.\n\nArtifact status says what is waiting on whom. An extraction is 'recorded' — it is data, and nobody has to look at it. A follow-up draft is 'pending' — it does not go anywhere until somebody approves it.\n\nConversation states: init → needs-follow-up (something required is missing) or ready (nothing is) → waiting-approval → waiting-reply → done.\n\nExtraction and drafting both run against Hetzner's inference API using the {{secret.hetzner.token}} alias from Settings → Secrets. For a local model instead, set both text-generation services' URL to http://127.0.0.1:8081 and clear their key, then run: ./build/bin/llama-server -m ~/Development/claude/models/Qwen3-0.6B-Q8_0.gguf --port 8081\n\nFor real mail, set host, username and the {{secret.gmail.imap}} password on the Mailbox service in runtime 1 and start it; IMAP IDLE pushes new mail in, and a message already filed is ignored, so re-delivery costs nothing.",
+  "description": "Booking enquiries arrive as mail, are filed into conversations by their mail headers, and are read by a model into structured fields. When something required is missing, a second model turn drafts the follow-up email asking for it — and that draft waits for a person, because nothing is sent without approval. Everything lives in the board's own SQLite database (~/.hkp/node/db), so it survives a restart.\n\nTo drive the whole loop by hand: press 'File demo enquiry' (the Injector in runtime 0 holds a German test enquiry), then '1 · Extract', then '2 · Draft follow-up'. Or type your own text into the field beside them.\n\nArtifact status says what is waiting on whom. An extraction is 'recorded' — it is data, and nobody has to look at it. A follow-up draft is 'pending' — it does not go anywhere until somebody approves it.\n\nConversation states: init → needs-follow-up (something required is missing) or ready (nothing is) → waiting-approval → waiting-reply → done.\n\nExtraction and drafting both run against Hetzner's inference API using the {{secret.hetzner.token}} alias from Settings → Secrets. For a local model instead, set both text-generation services' URL to http://127.0.0.1:8081 and clear their key, then run: ./build/bin/llama-server -m ~/Development/claude/models/Qwen3-0.6B-Q8_0.gguf --port 8081\n\nFor real mail, store the account address as {{secret.gmail.user}} and its app password as {{secret.gmail.imap}} in Settings → Secrets, then start the Mailbox service in runtime 1; IMAP IDLE pushes new mail in, and a message already filed is ignored, so re-delivery costs nothing.",
   "facade": {
     "layout": "columns",
     "panels": [

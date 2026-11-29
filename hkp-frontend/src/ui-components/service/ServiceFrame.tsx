@@ -47,7 +47,7 @@ import {
 } from "./ServiceProcessingContext";
 import { useProcessingSweep } from "./processingSweep";
 
-const DOCS_SERVICES_URL = "https://hookitapp.com/documentation/services";
+const DOCS_SERVICES_URL = "https://readymadeit.com/documentation/services";
 
 /** Where a service's documentation page is. */
 export function serviceDocsUrl(serviceId: string): string {

@@ -40,8 +40,8 @@ back up.
 |---|---|---|---|
 | `host` | `string` | `""` | IMAP server hostname (e.g. `imap.gmail.com`) |
 | `port` | `number` | `993` | IMAP server port |
-| `username` | `string` | `""` | Login username / email address |
-| `password` | `string` | `""` | Login password or app-specific password |
+| `username` | `string` | `""` | Login username / email address; may be a `{{secret.<alias>}}` reference, so a shared board need not name the account |
+| `password` | `string` | `""` | Login password or app-specific password, as a `{{secret.<alias>}}` reference |
 | `tls` | `boolean` | `true` | Use TLS (recommended — disable only for plain-text port 143) |
 | `mailbox` | `string` | `"INBOX"` | Mailbox folder to watch |
 | `enabled` | `boolean` | `false` | Whether to listen; persisted, so a saved board reconnects on load |

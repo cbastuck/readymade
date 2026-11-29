@@ -1,6 +1,6 @@
 {
   "boardName": "Offer Intake — Follow-up",
-  "description": "Email arrives, is read once by the model, and either becomes a complete booking request or a drafted reply asking for what is missing. Nothing is sent: every draft waits in the panel for a person to read it. Needs {{secret.gmail.imap}} and {{secret.hetzner.token}} in Settings → Secrets.",
+  "description": "Email arrives, is read once by the model, and either becomes a complete booking request or a drafted reply asking for what is missing. Nothing is sent: every draft waits in the panel for a person to read it. Needs {{secret.gmail.user}} (the account address), {{secret.gmail.imap}} and {{secret.hetzner.token}} in Settings → Secrets.",
   "runtimes": [
     {
       "id": "intake",
@@ -30,7 +30,7 @@
         "state": {
           "host": "imap.gmail.com",
           "port": 993,
-          "username": "bstckbrln@gmail.com",
+          "username": "{{secret.gmail.user}}",
           "password": "{{secret.gmail.imap}}",
           "tls": true,
           "mailbox": "INBOX"

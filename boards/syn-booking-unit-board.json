@@ -128,7 +128,7 @@
         "state": {
           "host": "imap.gmail.com",
           "port": 993,
-          "username": "bstckbrln@gmail.com",
+          "username": "{{secret.gmail.user}}",
           "tls": true,
           "mailbox": "INBOX",
           "running": true,
@@ -563,9 +563,9 @@
                                 "mode": "envelope",
                                 "host": "smtp.gmail.com",
                                 "port": 465,
-                                "username": "bstckbrln@gmail.com",
+                                "username": "{{secret.gmail.user}}",
                                 "password": "{{secret.gmail.imap}}",
-                                "from": "bstckbrln@gmail.com",
+                                "from": "{{secret.gmail.user}}",
                                 "tls": true,
                                 "allowedRecipients": [
                                   "mail@cbastuck.de"

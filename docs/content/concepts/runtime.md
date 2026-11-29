@@ -108,7 +108,7 @@ application bundle and granted once by the operating system.
 
 | Runtime | Started by | Listens on |
 |---|---|---|
-| hkp-node | `HKP_INSTANCE=<name> npx hkp-node`, a global install, or `docker run -p 8080:8080 -e HKP_INSTANCE=<name> cbastuck/hkp-node` | `PORT`, default 8080 |
+| hkp-node | `HKP_INSTANCE=<name> npx @readymadeit/node`, a global install, or `docker run -p 8080:8080 -e HKP_INSTANCE=<name> cbastuck/hkp-node` | `PORT`, default 8080 |
 | hkp-python | `hkp-python` from its virtualenv | `PORT`, default 8080 |
 | hkp-rt | embedded in the Readymade app — it is already running when the app is | the app's `runtimePort`, off unless external access is enabled |
 

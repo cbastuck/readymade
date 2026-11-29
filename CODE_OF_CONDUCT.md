@@ -34,7 +34,7 @@ not. Criticise the code, the design, the argument — not the person.
 
 ### If something goes wrong
 
-Report it to christoph@bstck.berlin. Reports are handled confidentially, and you
+Report it to mail@cbastuck.de. Reports are handled confidentially, and you
 will not be penalised for making one in good faith.
 
 Maintainers may edit or remove contributions, close threads, and — for repeated
@@ -71,7 +71,7 @@ about people's lives with no way to contest the decision, or to make someone
 believe they are talking to a person when they are talking to a machine.
 
 If you're building something near that second list and it's a genuinely close
-call, we'd rather you asked than didn't: christoph@bstck.berlin. Asking costs
+call, we'd rather you asked than didn't: mail@cbastuck.de. Asking costs
 you nothing — there is no permission to withhold.
 
 ---

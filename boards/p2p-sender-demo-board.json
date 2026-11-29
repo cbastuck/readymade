@@ -84,7 +84,7 @@
           "peerName": "hkp-p2p-sender",
           "targetPeer": "hkp-p2p-receiver",
           "extractIncomingData": true,
-          "peerHost": "peerjs.hookitapp.com",
+          "peerHost": "peerjs.readymadeit.com",
           "peerPath": "/",
           "peerSecure": true
         }

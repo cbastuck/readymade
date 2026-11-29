@@ -38,8 +38,9 @@ committed, so it is worth knowing before the first commit rather than after.
 A submodule is not a way of tidying up a large tree — it is a separate release.
 Each of the five is something a person can obtain **without this repository**:
 
-- `hkp-node` is run with `npx hkp-node`, installed globally, or pulled as a
-  container. Someone running a board's server half never clones the superproject.
+- `hkp-node` is published on npm as `@readymadeit/node` — run with
+  `npx @readymadeit/node`, installed globally, or pulled as a container.
+  Someone running a board's server half never clones the superproject.
 - `hkp-python` is installed into a virtualenv, with optional extras for the heavy
   model dependencies.
 - `hkp-website` is deployed to a web host on its own schedule, and its history is

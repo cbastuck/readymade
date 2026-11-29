@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-// The first discovery host stands in for peerjs.hookitapp.com, which never
+// The first discovery host stands in for peerjs.readymadeit.com, which never
 // publishes its peer list.
 vi.mock("hkp-frontend/src/views/playground/common", () => ({
   availableDiscoveryPeerHosts: [

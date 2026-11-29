@@ -90,10 +90,10 @@ allowed.
 | `mode` | `string` | `"configured"` | `configured` or `envelope` |
 | `host` | `string` | `""` | SMTP server hostname |
 | `port` | `number` | `587` | SMTP server port |
-| `username` | `string` | `""` | SMTP authentication username |
-| `password` | `string` | `""` | Write-only: never echoed back. `passwordConfigured` says whether one is set |
+| `username` | `string` | `""` | SMTP authentication username; may be a `{{secret.<alias>}}` reference |
+| `password` | `string` | `""` | Password or app-specific password, as a `{{secret.<alias>}}` reference — the state holds the reference, never the value |
 | `tls` | `boolean` | `true` | Use TLS (`secure` in nodemailer) |
-| `from` | `string` | `""` | Sender address; `envelope` mode may override it per message |
+| `from` | `string` | `""` | Sender address; may be a `{{secret.<alias>}}` reference. `envelope` mode may override it per message, and a `from` in the input is used as written — references are resolved only in what the service is configured with |
 | `to` | `string` | `""` | Recipient — `configured` mode only |
 | `subject` | `string` | `""` | Subject — `configured` mode only, and the fallback in `envelope` mode |
 | `allowedRecipients` | `array` | `[]` | Addresses or `@domains` this may send to. Empty = unrestricted |

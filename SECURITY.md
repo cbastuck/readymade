@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email **christoph@bstck.berlin**. Please don't open a public issue for a security
+Email **mail@cbastuck.de**. Please don't open a public issue for a security
 problem — tell us first and give us a chance to fix it.
 
 Useful to include: what you found, what an attacker could do with it, how to

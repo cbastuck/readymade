@@ -126,7 +126,7 @@ const isSecureConnection = window.location.protocol === "https:";
 
 export const availableDiscoveryPeerHosts: Array<PeerJsHostDescriptor> = [
   {
-    host: "peerjs.hookitapp.com",
+    host: "peerjs.readymadeit.com",
     port: 443,
     path: "/",
     secure: true,

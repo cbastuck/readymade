@@ -121,7 +121,7 @@ taps something.
 
 ### R5 — Turnkey self-hosting packages
 
-**Why:** `npx hkp-node` and the Docker images are easy for developers, but
+**Why:** `npx @readymadeit/node` and the Docker images are easy for developers, but
 setting up TLS, `EXTERNAL_HOST`, `ALLOWED_ORIGINS`, `HKP_EGRESS=public` and
 systemd/volumes is too much friction for a non-technical club admin.
 

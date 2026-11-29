@@ -62,7 +62,7 @@ RwIDAQAB
 constexpr const char* kIssuer = "https://hookitapp.eu.auth0.com/";
 constexpr const char* kAudience = "spa-client-id";
 constexpr const char* kKid = "test-key-1";
-constexpr const char* kEmail = "mail@cbastuck.de";
+constexpr const char* kEmail = "owner@example.com";
 
 struct TokenOpts
 {
@@ -191,7 +191,7 @@ TEST_CASE("Allow-list match is case-insensitive", "[auth]")
 {
   auto auth = makeAuthenticator();
   TokenOpts opts;
-  opts.email = "Mail@CBastuck.DE";
+  opts.email = "Owner@Example.COM";
   CHECK(auth.authorize(bearer(mintToken(opts))).status == AuthStatus::Ok);
 }
 

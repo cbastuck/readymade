@@ -1,5 +1,5 @@
 /** The single place the public contact address is written down. */
-export const CONTACT_EMAIL = "christoph@bstck.berlin";
+export const CONTACT_EMAIL = "mail@cbastuck.de";
 
 type Props = {
   /** Replaces the default link styling when given. */

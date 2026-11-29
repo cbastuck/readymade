@@ -12,7 +12,7 @@
 
 export interface CloudBoardsOptions {
   idToken: string;
-  /** e.g. "https://hookitapp.com/api"; defaults to same-origin "/api". */
+  /** e.g. "https://readymadeit.com/api"; defaults to same-origin "/api". */
   baseUrl?: string;
 }
 

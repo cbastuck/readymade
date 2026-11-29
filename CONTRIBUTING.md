@@ -24,7 +24,7 @@ code review, and discussions. Its second half — what we hope Readymade gets us
 for — is a wish rather than a rule, and changes nothing about the AGPL rights you
 have in the code.
 
-Security problems go to christoph@bstck.berlin rather than a public issue; see
+Security problems go to mail@cbastuck.de rather than a public issue; see
 [SECURITY.md](./SECURITY.md).
 
 ## How to contribute

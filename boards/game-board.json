@@ -120,7 +120,7 @@
           "peerName": "breakout-host",
           "targetPeer": "breakout-phone",
           "peerPath": "/",
-          "peerHost": "peerjs.hookitapp.com",
+          "peerHost": "peerjs.readymadeit.com",
           "peerSecure": true
         }
       },
@@ -380,7 +380,7 @@
                 "peerName": "breakout-phone",
                 "targetPeer": "breakout-host",
                 "peerPath": "/",
-                "peerHost": "peerjs.hookitapp.com",
+                "peerHost": "peerjs.readymadeit.com",
                 "peerSecure": true
               }
             }
