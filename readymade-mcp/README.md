@@ -93,9 +93,7 @@ loopback behind it and is told which public names to answer to:
 matched by hostname; a custom scheme, such as an app webview's `hkp://app`, is
 allowed as a whole with `--allowed-origin 'hkp://*'`.
 
-readymadeit.com runs it under systemd behind Caddy:
-`hkp-website/server/etc/systemd/system/readymade-mcp.service`, with the
-Caddy site and the setup steps in `hkp-website/server/README.md`.
+Any TLS-terminating proxy works, such as Caddy or nginx.
 
 Everything the server returns is already public in this repository, so the
 hosted endpoint is public by design, and its limits are what protect it:
