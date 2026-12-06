@@ -18,7 +18,7 @@ export default function Copyright({ isWide }: Props) {
         {isWide ? (
           <>
             <a
-              href="https://bstck.berlin"
+              href="https://bstck.de"
               target="_blank"
               style={{ fontSize: 9 }}
             >
