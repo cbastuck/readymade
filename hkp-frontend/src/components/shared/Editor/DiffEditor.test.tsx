@@ -22,6 +22,10 @@ vi.mock(
   "monaco-editor/esm/vs/language/typescript/monaco.contribution",
   () => ({}),
 );
+vi.mock(
+  "monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution",
+  () => ({}),
+);
 import { DiffEditor } from "./index";
 beforeEach(() => {
   api.attached.clear();
