@@ -1,0 +1,1205 @@
+{
+  "boardName": "BeatBloc Reconstruct",
+  "description": "Turns a short recording into a BeatBloc piece you can edit. Drop a .wav, .flac, .mp3 or .m4a: hkp-python finds the tempo, the bar grid, the chords and the sections, separates the stems with Demucs, and writes each stem as a part — drums as steps with their own one-shots, bass, chords and lead as notes, vocals as phrases on whole bars — or, where a part would not survive that, as audio cut to play in tune. One BeatBloc box per section. Change the tempo reading, Beat 1, the loop or how a stem is written and pack again in a moment — the stems are kept. Needs the hkp-python kept under the name \"python\", run with the music extra on Python 3.11 (see hkp-python's README, \"Music services\").",
+  "runtimes": [
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    },
+    {
+      "id": "python",
+      "name": "hkp-python",
+      "type": "rest",
+      "remote": "python",
+      "state": {
+        "wrapServices": false
+      }
+    },
+    {
+      "id": "export",
+      "name": "Save",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "ui": [
+      {
+        "uuid": "pick",
+        "serviceId": "hookup.to/service/file-source",
+        "serviceName": "The recording",
+        "state": {
+          "readAs": "bytes"
+        }
+      }
+    ],
+    "python": [
+      {
+        "uuid": "analyze",
+        "serviceId": "audio-analyze",
+        "serviceName": "Tempo, chords, sections",
+        "state": {
+          "bpmOverride": 0,
+          "bpmMultiplier": 1,
+          "beat1OffsetBeats": 0,
+          "trimLeadingSilence": true,
+          "beatTracker": "auto"
+        }
+      },
+      {
+        "uuid": "separate",
+        "serviceId": "stem-separate",
+        "serviceName": "Stems",
+        "state": {
+          "model": "htdemucs_ft",
+          "device": "auto"
+        }
+      },
+      {
+        "uuid": "job",
+        "serviceId": "hold",
+        "serviceName": "The job, for packing again",
+        "state": {
+          "property": "jobId"
+        }
+      },
+      {
+        "uuid": "lanes",
+        "serviceId": "tracks",
+        "serviceName": "One lane per stem",
+        "state": {
+          "run": "serial",
+          "tracks": [
+            {
+              "name": "drums",
+              "pipeline": [
+                {
+                  "instanceId": "drums",
+                  "serviceId": "audio-transcribe",
+                  "serviceName": "Drums",
+                  "state": {
+                    "stem": "drums",
+                    "mode": "",
+                    "confidenceThreshold": 0.45,
+                    "quantize": "16th",
+                    "chordSnap": true,
+                    "instrument": "auto",
+                    "reverb": 0
+                  }
+                }
+              ]
+            },
+            {
+              "name": "bass",
+              "pipeline": [
+                {
+                  "instanceId": "bass",
+                  "serviceId": "audio-transcribe",
+                  "serviceName": "Bass",
+                  "state": {
+                    "stem": "bass",
+                    "mode": "",
+                    "confidenceThreshold": 0.45,
+                    "quantize": "16th",
+                    "chordSnap": true,
+                    "instrument": "auto",
+                    "reverb": 0
+                  }
+                }
+              ]
+            },
+            {
+              "name": "other",
+              "pipeline": [
+                {
+                  "instanceId": "other",
+                  "serviceId": "audio-transcribe",
+                  "serviceName": "Chords and lead",
+                  "state": {
+                    "stem": "other",
+                    "mode": "",
+                    "confidenceThreshold": 0.45,
+                    "quantize": "16th",
+                    "chordSnap": true,
+                    "instrument": "auto",
+                    "reverb": 0
+                  }
+                }
+              ]
+            },
+            {
+              "name": "vocals",
+              "pipeline": [
+                {
+                  "instanceId": "vocals",
+                  "serviceId": "audio-transcribe",
+                  "serviceName": "Vocals",
+                  "state": {
+                    "stem": "vocals",
+                    "mode": "",
+                    "confidenceThreshold": 0.45,
+                    "quantize": "16th",
+                    "chordSnap": true,
+                    "instrument": "auto",
+                    "reverb": 0.15
+                  }
+                }
+              ]
+            }
+          ],
+          "reduce": [
+            {
+              "instanceId": "pack",
+              "serviceId": "beatbloc-pack",
+              "serviceName": "BeatBloc piece",
+              "state": {
+                "pieceName": "",
+                "loopMode": "auto",
+                "loopStartBar": -1,
+                "loopEndBar": -1,
+                "sampleFormat": "float32"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "export": [
+      {
+        "uuid": "keep",
+        "serviceId": "hookup.to/service/hold",
+        "serviceName": "Latest piece",
+        "state": {
+          "slot": "piece",
+          "op": "write"
+        }
+      },
+      {
+        "uuid": "wait",
+        "serviceId": "hookup.to/service/stopper",
+        "serviceName": "Until saved"
+      },
+      {
+        "uuid": "latest",
+        "serviceId": "hookup.to/service/hold",
+        "serviceName": "Latest piece, to save",
+        "state": {
+          "slot": "piece",
+          "op": "read"
+        }
+      },
+      {
+        "uuid": "save",
+        "serviceId": "hookup.to/service/download",
+        "serviceName": "Save .beatbloc",
+        "state": {
+          "filename": "reconstruction.beatbloc",
+          "mimeType": "application/zip"
+        }
+      }
+    ]
+  },
+  "facade": {
+    "layout": "single",
+    "panels": [
+      {
+        "id": "drop",
+        "title": "Recording → BeatBloc",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "type": "file-pick",
+              "label": "Choose a recording (10–90 s)",
+              "accept": "audio/*,.wav,.flac,.mp3,.m4a",
+              "progressServiceUuid": "pick",
+              "action": {
+                "serviceUuid": "pick"
+              }
+            },
+            {
+              "direction": "row",
+              "gap": 16,
+              "align": "center",
+              "items": [
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                },
+                {
+                  "type": "text",
+                  "label": "Analysis",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "status"
+                  },
+                  "placeholder": "waiting for a recording"
+                },
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "separate",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                },
+                {
+                  "type": "text",
+                  "label": "Stems",
+                  "source": {
+                    "serviceUuid": "separate",
+                    "path": "status"
+                  },
+                  "placeholder": "—"
+                },
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "lanes.pack",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                },
+                {
+                  "type": "text",
+                  "label": "Piece",
+                  "source": {
+                    "serviceUuid": "lanes.pack",
+                    "path": "zipSize"
+                  },
+                  "placeholder": "—"
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "items": [
+                {
+                  "type": "button",
+                  "label": "Pack again",
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Save .beatbloc",
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "latest",
+                      "payload": {}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text-input",
+              "label": "Piece name",
+              "placeholder": "Reconstruction",
+              "submitLabel": "Rename",
+              "actions": [
+                {
+                  "type": "configure",
+                  "serviceUuid": "lanes.pack",
+                  "configure": {
+                    "pieceName": "$$input"
+                  }
+                },
+                {
+                  "type": "configure",
+                  "serviceUuid": "save",
+                  "configure": {
+                    "filename": "$$input.beatbloc"
+                  }
+                },
+                {
+                  "type": "process",
+                  "serviceUuid": "job",
+                  "payload": {}
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "grid",
+        "title": "Tempo and grid",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "direction": "row",
+              "gap": 16,
+              "items": [
+                {
+                  "type": "text",
+                  "label": "BPM",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "bpm"
+                  },
+                  "placeholder": "—",
+                  "fontSize": 22
+                },
+                {
+                  "type": "text",
+                  "label": "Detected",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "detectedBpm"
+                  },
+                  "placeholder": "—",
+                  "tone": "muted"
+                },
+                {
+                  "type": "text",
+                  "label": "Key",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "key"
+                  },
+                  "placeholder": "—"
+                },
+                {
+                  "type": "text",
+                  "label": "Bars",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "totalBars"
+                  },
+                  "placeholder": "—"
+                },
+                {
+                  "type": "text",
+                  "label": "Loop",
+                  "source": {
+                    "serviceUuid": "analyze",
+                    "path": "loopText"
+                  },
+                  "placeholder": "—"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "label": "Chords",
+              "source": {
+                "serviceUuid": "separate",
+                "path": "chordsSummary"
+              },
+              "placeholder": "after the stems are separated",
+              "mono": true,
+              "wrap": true
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "Tempo reads",
+                  "tone": "muted"
+                },
+                {
+                  "type": "button",
+                  "label": "½×",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "analyze",
+                      "configure": {
+                        "bpmMultiplier": 0.5
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "analyze",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "1×",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "analyze",
+                      "configure": {
+                        "bpmMultiplier": 1
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "analyze",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "2×",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "analyze",
+                      "configure": {
+                        "bpmMultiplier": 2
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "analyze",
+                      "payload": {}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "items": [
+                {
+                  "type": "text-input",
+                  "label": "BPM (0 = detect)",
+                  "placeholder": "0",
+                  "submitLabel": "Set",
+                  "width": 160,
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "analyze",
+                      "configure": {
+                        "bpmOverride": "$$input"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "analyze",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "text-input",
+                  "label": "Move Beat 1 by (sixteenths)",
+                  "placeholder": "0",
+                  "submitLabel": "Move",
+                  "width": 200,
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "analyze",
+                      "configure": {
+                        "beat1OffsetBeats": "$$input"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "analyze",
+                      "payload": {}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "data-table",
+              "source": {
+                "serviceUuid": "analyze",
+                "path": "sections"
+              },
+              "columns": [
+                "section",
+                "bars",
+                "chords",
+                "motif"
+              ],
+              "pageSize": 12
+            }
+          ]
+        }
+      },
+      {
+        "id": "loop",
+        "title": "Loop",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "direction": "row",
+              "gap": 10,
+              "items": [
+                {
+                  "type": "button",
+                  "label": "As suggested",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.pack",
+                      "configure": {
+                        "loopMode": "auto",
+                        "loopStartBar": -1,
+                        "loopEndBar": -1
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Intro, then loop",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.pack",
+                      "configure": {
+                        "loopMode": "intro"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Loop the region",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.pack",
+                      "configure": {
+                        "loopMode": "region"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Play once",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.pack",
+                      "configure": {
+                        "loopMode": "off"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "items": [
+                {
+                  "type": "text-input",
+                  "label": "Loop from bar (0-based)",
+                  "placeholder": "suggested",
+                  "submitLabel": "Set",
+                  "width": 180,
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.pack",
+                      "configure": {
+                        "loopStartBar": "$$input"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "text-input",
+                  "label": "Loop to bar (exclusive)",
+                  "placeholder": "suggested",
+                  "submitLabel": "Set",
+                  "width": 180,
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.pack",
+                      "configure": {
+                        "loopEndBar": "$$input"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "stems",
+        "title": "Stems and lanes",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "Separation",
+                  "tone": "muted"
+                },
+                {
+                  "type": "button",
+                  "label": "Best (htdemucs_ft)",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "separate",
+                      "configure": {
+                        "model": "htdemucs_ft"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "separate",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Fast (htdemucs)",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "separate",
+                      "configure": {
+                        "model": "htdemucs"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "separate",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "source": {
+                    "serviceUuid": "separate",
+                    "path": "model"
+                  },
+                  "tone": "muted",
+                  "mono": true
+                }
+              ]
+            },
+            {
+              "type": "data-table",
+              "source": {
+                "serviceUuid": "separate",
+                "path": "stems"
+              },
+              "columns": [
+                "stem",
+                "rmsDb",
+                "pan"
+              ],
+              "pageSize": 6
+            },
+            {
+              "type": "text",
+              "value": "How each stem is written: Auto transcribes and falls back to audio when unsure, Edit always transcribes, Audio keeps the stem as it sounds.",
+              "tone": "muted",
+              "fontSize": 12
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "Drums"
+                },
+                {
+                  "type": "button",
+                  "label": "Auto",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.drums",
+                      "configure": {
+                        "mode": "",
+                        "confidenceThreshold": 0.45
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Edit",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.drums",
+                      "configure": {
+                        "mode": "drums-steps",
+                        "confidenceThreshold": 0
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Audio",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.drums",
+                      "configure": {
+                        "mode": "audio-clip"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "lanes.drums",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "Bass"
+                },
+                {
+                  "type": "button",
+                  "label": "Auto",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.bass",
+                      "configure": {
+                        "mode": "",
+                        "confidenceThreshold": 0.45
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Edit",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.bass",
+                      "configure": {
+                        "mode": "mono-bass",
+                        "confidenceThreshold": 0
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Audio",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.bass",
+                      "configure": {
+                        "mode": "audio-clip"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "lanes.bass",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "Chords and lead"
+                },
+                {
+                  "type": "button",
+                  "label": "Auto",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.other",
+                      "configure": {
+                        "mode": "",
+                        "confidenceThreshold": 0.45
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Edit",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.other",
+                      "configure": {
+                        "mode": "poly-notes",
+                        "confidenceThreshold": 0
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Audio",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.other",
+                      "configure": {
+                        "mode": "audio-clip"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "lanes.other",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "text",
+                  "value": "Vocals"
+                },
+                {
+                  "type": "button",
+                  "label": "Auto",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.vocals",
+                      "configure": {
+                        "mode": "",
+                        "confidenceThreshold": 0.45
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Phrases",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.vocals",
+                      "configure": {
+                        "mode": "vocal-phrases",
+                        "confidenceThreshold": 0
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Audio",
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "lanes.vocals",
+                      "configure": {
+                        "mode": "audio-clip"
+                      }
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "job",
+                      "payload": {}
+                    }
+                  ]
+                },
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "lanes.vocals",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "idle": "#3dae8c",
+                    "error": "#d9603b"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "data-table",
+              "source": {
+                "serviceUuid": "lanes.pack",
+                "path": "lanesReport"
+              },
+              "columns": [
+                "lane",
+                "mode",
+                "confidence",
+                "items",
+                "warnings"
+              ],
+              "pageSize": 8
+            }
+          ]
+        }
+      }
+    ],
+    "tabs": [
+      {
+        "id": "overview",
+        "title": "Tempo and loop",
+        "panels": [
+          "grid",
+          "loop"
+        ]
+      },
+      {
+        "id": "lanes",
+        "title": "Stems and lanes",
+        "panels": [
+          "stems"
+        ]
+      }
+    ],
+    "defaultTab": "overview",
+    "notices": [
+      {
+        "source": {
+          "serviceUuid": "analyze",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "separate",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "lanes.pack",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "save",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "separate",
+          "path": "detail"
+        },
+        "tone": "info"
+      },
+      {
+        "source": {
+          "serviceUuid": "save",
+          "path": "saved"
+        },
+        "tone": "success"
+      },
+      {
+        "source": {
+          "serviceUuid": "lanes.drums",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "lanes.bass",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "lanes.other",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "lanes.vocals",
+          "path": "error"
+        },
+        "tone": "error"
+      }
+    ]
+  }
+}
