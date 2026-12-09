@@ -41,7 +41,7 @@
           "playing": true,
           "speed": 1,
           "cycleSeconds": 11,
-          "circles": 0,
+          "circles": 120,
           "showOriginal": true,
           "showEpicycles": true,
           "penLift": true,
@@ -152,9 +152,9 @@
                   "type": "knob",
                   "id": "circles",
                   "label": "Circles",
-                  "min": 0,
+                  "min": 1,
                   "max": 400,
-                  "defaultValue": 0,
+                  "defaultValue": 120,
                   "action": {
                     "serviceUuid": "epicycles",
                     "configure": {

@@ -136,12 +136,29 @@ export default function Knob({
   const valueArcPath =
     normalized > 0.001 ? describeArc(cx, cy, r, START_ANGLE, valueAngle) : null;
 
+  // While dragging, the pointer sweeps over whatever surrounds the knob; a
+  // selection started there (or by the press itself) would highlight it.
+  const endSelectionGuard = useRef<(() => void) | null>(null);
+  const guardSelection = useCallback(() => {
+    endSelectionGuard.current?.();
+    const block = (e: Event) => e.preventDefault();
+    document.addEventListener("selectstart", block);
+    window.getSelection()?.removeAllRanges();
+    endSelectionGuard.current = () => {
+      document.removeEventListener("selectstart", block);
+      endSelectionGuard.current = null;
+    };
+  }, []);
+  useEffect(() => () => endSelectionGuard.current?.(), []);
+
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
+      e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
+      guardSelection();
       dragRef.current = { startY: e.clientY, startValue: value };
     },
-    [value],
+    [value, guardSelection],
   );
 
   const onPointerMove = useCallback(
@@ -159,6 +176,7 @@ export default function Knob({
 
   const onPointerUp = useCallback(() => {
     dragRef.current = null;
+    endSelectionGuard.current?.();
   }, []);
 
   const labelFontSize = size * 0.11;
@@ -216,6 +234,7 @@ export default function Knob({
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
+          onLostPointerCapture={onPointerUp}
         />
 
         {/* Marker ticks + labels */}

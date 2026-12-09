@@ -88,7 +88,7 @@ around it configure the service:
 ```json
 { "type": "button", "label": "Play / Pause",
   "action": { "serviceUuid": "epicycles", "configure": { "playing": "toggle" } } },
-{ "type": "knob", "label": "Circles", "min": 0, "max": 400, "defaultValue": 0,
+{ "type": "knob", "label": "Circles", "min": 1, "max": 400, "defaultValue": 120,
   "action": { "serviceUuid": "epicycles", "configure": { "circles": "{{value}}" } } }
 ```
 
