@@ -14,9 +14,19 @@ Lets the user select one or more local files and emits their contents into the p
 
 ## What it does
 
-File Source presents a file input in its UI panel. When the user selects files, the service reads each one as text and emits the results downstream via `app.next()`. If a single file is selected, its text content is emitted directly. If multiple files are selected, an array of text strings is emitted.
+File Source presents a file input in its UI panel. When the user selects files, the service reads each one — as text, or with `readAs: "bytes"` as its bytes — and emits the results downstream via `app.next()`. If a single file is selected, its text content is emitted directly. If multiple files are selected, an array of text strings is emitted.
 
 A facade's `file-pick` widget can hand it a file too: name the File Source as the widget's `action.serviceUuid`, and as its `progressServiceUuid` so the widget knows when the file has gone on. The file is read as text and emitted the same way — e.g. a picked `.sql` dump passed on to an hkp-node [SQL](./sql.md) service in `import` mode, as the [SQL Import](../boards/sql-import-board.md) board does.
+
+---
+
+### As bytes
+
+With `readAs: "bytes"` a file goes on as a `Uint8Array`, which a remote runtime
+receives as binary data — a recording dropped onto the
+[BeatBloc Reconstruct](../boards/beatbloc-reconstruct-board.md) board reaches
+hkp-python's [Audio Analyze](./audio-analyze.md) this way. Bytes always go on
+whole; `chunkSize` applies to text only.
 
 ---
 
@@ -49,7 +59,8 @@ surrogate pair.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `chunkSize` | `number` | `0` | Characters per piece; `0` sends each file whole |
+| `readAs` | `"text" \| "bytes"` | `"text"` | Read each file as text, or as its bytes (`Uint8Array`) |
+| `chunkSize` | `number` | `0` | Characters per piece; `0` sends each file whole. Text only |
 
 ---
 
@@ -58,10 +69,10 @@ surrogate pair.
 | | Shape |
 |---|---|
 | **Input** | None (triggered by the file picker) |
-| **Output** | `String` — text content of a single file; `JSON` — `string[]`, the text contents when multiple files are selected; with a `chunkSize`, `string[]` of pieces per file |
+| **Output** | `String` — text content of a single file; `JSON` — `string[]`, the text contents when multiple files are selected; with a `chunkSize`, `string[]` of pieces per file; with `readAs: "bytes"`, `Uint8Array` (`BinaryData` on a remote runtime) |
 
 ---
 
 ## Notes
 
-Files are read as plain text (`FileReader.readAsText`). For binary files (images, audio), use [Image Picker](./image-picker.md) or [Chunked File Provider](./chunked-file-provider.md) instead.
+Files are read as plain text (`FileReader.readAsText`) unless `readAs` is `"bytes"` (`FileReader.readAsArrayBuffer`). A file larger than a runtime server takes in one message (hkp-python: `HKP_MAX_RUNTIME_MESSAGE_BYTES`, 32 MB) needs [Chunked File Provider](./chunked-file-provider.md) instead.
