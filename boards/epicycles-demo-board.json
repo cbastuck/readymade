@@ -1,6 +1,6 @@
 {
   "boardName": "Epicycles",
-  "description": "Type a word or a sentence and watch circles write it. Text Path turns each word into one closed line, Fourier Series turns each line into rotating circles, and Epicycles lets the circles write the words out, one lap per word, leaving each finished word on the page.\n\nHandwriting writes every word as one connected stroke. The font styles trace the letters' outlines instead and lift the pen between them. Fewer circles make the words smoother and vaguer; more bring the detail back.\n\nEvery finished word is also passed down the pipeline as a lap event — the Laps monitor shows them — so whatever comes next can react to the writing.",
+  "description": "Type a word or a sentence, or drop in a picture, and watch circles draw it. Text Path turns each word into one closed line — or traces a picture's outlines into one — Fourier Series turns each line into rotating circles, and Epicycles lets the circles write it out, one lap per word, leaving each finished word on the page.\n\nHandwriting writes every word as one connected stroke. The font styles trace the letters' outlines instead and lift the pen between them. Fewer circles make the words smoother and vaguer; more bring the detail back.\n\nA picture is cut into ink and paper at a threshold and its outlines are traced — logos, silhouettes and drawings on paper come out best. Threshold, Ink and Outlines change the cut and how much of it is drawn, and trace the same picture again.\n\nEvery finished word is also passed down the pipeline as a lap event — the Laps monitor shows them — so whatever comes next can react to the writing.",
   "runtimes": [
     {
       "id": "ui",
@@ -22,7 +22,10 @@
           "font": "serif",
           "words": true,
           "wrap": 16,
-          "flourish": true
+          "flourish": true,
+          "threshold": 0,
+          "ink": "auto",
+          "detail": 24
         }
       },
       {
@@ -58,7 +61,7 @@
     ]
   },
   "facade": {
-    "layout": "single",
+    "layout": "columns",
     "init": [
       {
         "type": "process",
@@ -68,8 +71,9 @@
     ],
     "panels": [
       {
-        "id": "draw",
-        "title": "Epicycles",
+        "id": "input",
+        "title": "Write or trace",
+        "width": "32%",
         "layout": {
           "direction": "column",
           "gap": 12,
@@ -138,8 +142,110 @@
                     }
                   }
                 }
-              ]
+              ],
+              "wrap": true
             },
+            {
+              "type": "file-pick",
+              "label": "Drop a picture here",
+              "accept": "image/*",
+              "progressServiceUuid": "text-path",
+              "action": {
+                "serviceUuid": "text-path"
+              }
+            },
+            {
+              "direction": "row",
+              "gap": 16,
+              "align": "center",
+              "wrap": true,
+              "items": [
+                {
+                  "type": "knob",
+                  "id": "threshold",
+                  "label": "Threshold",
+                  "min": 0,
+                  "max": 100,
+                  "defaultValue": 0,
+                  "unit": "%",
+                  "markers": [
+                    {
+                      "value": 0,
+                      "text": "auto"
+                    }
+                  ],
+                  "action": {
+                    "serviceUuid": "text-path",
+                    "configure": {
+                      "threshold": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "type": "knob",
+                  "id": "detail",
+                  "label": "Outlines",
+                  "min": 1,
+                  "max": 80,
+                  "defaultValue": 24,
+                  "action": {
+                    "serviceUuid": "text-path",
+                    "configure": {
+                      "detail": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "direction": "column",
+                  "gap": 6,
+                  "items": [
+                    {
+                      "type": "button",
+                      "label": "Ink: auto",
+                      "action": {
+                        "serviceUuid": "text-path",
+                        "configure": {
+                          "ink": "auto"
+                        }
+                      }
+                    },
+                    {
+                      "type": "button",
+                      "label": "Ink: dark",
+                      "action": {
+                        "serviceUuid": "text-path",
+                        "configure": {
+                          "ink": "dark"
+                        }
+                      }
+                    },
+                    {
+                      "type": "button",
+                      "label": "Ink: light",
+                      "action": {
+                        "serviceUuid": "text-path",
+                        "configure": {
+                          "ink": "light"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "draw",
+        "title": "Epicycles",
+        "width": "68%",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
             {
               "type": "epicycles",
               "serviceUuid": "epicycles",

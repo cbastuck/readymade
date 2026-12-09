@@ -1,6 +1,7 @@
 # Text Path
 
-Writes text as closed lines, one per word, laid out on lines the way the text reads.
+Writes text as closed lines, one per word, laid out on lines the way the text
+reads — or traces a picture's outlines into one.
 
 ---
 
@@ -37,6 +38,31 @@ The service panel has a field to write into directly. Changing the style after
 something has been written writes it again in the new style and passes it on,
 so a facade button that sets `mode` redraws what is on screen.
 
+### Pictures
+
+Hand it a picture instead and it traces the picture's outlines. The picture is
+shrunk to 320 pixels on its longest side, cut into ink and paper at a
+`threshold`, and the outline of every patch of ink is traced, holes included.
+The longest `detail` outlines are kept and joined, nearest first, by pen-up
+bridges into **one** closed line — a single piece, drawn in one lap.
+
+What comes out well is whatever has a clear edge between ink and paper: a logo,
+a silhouette, a drawing on paper, a high-contrast photo. A busy photo turns
+into many small outlines; fewer `detail` keeps the ones that matter. A picture
+with a transparent background is traced by its shape — what is opaque is ink,
+whatever its colour.
+
+- **`threshold`** — where ink and paper part, in percent of white. `0` finds the
+  cut from the picture itself.
+- **`ink`** — which side of the cut is drawn. `auto` takes as paper whatever the
+  picture's border mostly is, so dark on light and light on dark both work;
+  `dark` and `light` say it outright.
+
+Changing any of the three after a picture was traced traces the same picture
+again and passes it on; changing a text setting does not, and the other way
+round. A facade's `file-pick` widget hands it a picture directly, and its
+`progressServiceUuid` can name this service to show the tracing.
+
 ---
 
 ## Configuration
@@ -48,6 +74,9 @@ so a facade button that sets `mode` redraws what is on screen.
 | `words` | `boolean` | `true` | One line per word; `false` writes the whole text as one |
 | `wrap` | `number` | `16` | Line width, in units about one letter wide; `0` keeps everything on one line |
 | `flourish` | `boolean` | `true` | Handwriting only: draw the underline that closes each word |
+| `threshold` | `number` | `0` | Pictures: the cut between ink and paper, in percent of white; `0` finds it from the picture |
+| `ink` | `"auto"` \| `"dark"` \| `"light"` | `"auto"` | Pictures: which side of the cut is drawn; `auto` takes the border as paper |
+| `detail` | `number` | `24` | Pictures: how many outlines are kept, longest first (1–80) |
 
 ---
 
@@ -55,12 +84,12 @@ so a facade button that sets `mode` redraws what is on screen.
 
 | | Shape |
 |---|---|
-| **Input** | A string, a number, or `{ "text": "…" }` |
+| **Input** | A string, a number, or `{ "text": "…" }` — or a picture: a `Blob` or `File`, or `{ "image": … }` (what [Camera](camera.md) sends) or `{ "file": … }` |
 | **Output** | `{ bounds, pieces: [{ label, points, penDown, reference, circles }] }` |
 
 - **`points`** — `[x, y]` samples of the closed line, evenly spaced, y growing
   downwards. The baseline is at `y = 0` and a lowercase letter reaches up to
-  `y = -1`.
+  `y = -1`. A picture's longest side is 10 units, from its top-left corner.
 - **`penDown`** — one flag per sample: whether the pen touches the paper on
   the way to the next one.
 - **`reference`** — what the line was made from (`{ points, closed }` each), for
@@ -69,7 +98,8 @@ so a facade button that sets `mode` redraws what is on screen.
   it unless told otherwise.
 - **`bounds`** — the extent of everything, so a renderer can fit the whole text.
 
-Empty text passes nothing on.
+Empty text passes nothing on, and so does a picture in which nothing could be
+traced — the service says why.
 
 ---
 
@@ -77,5 +107,9 @@ Empty text passes nothing on.
 
 - Text Input → **Text Path** → [Fourier Series](fourier-series.md) → [Epicycles](epicycles.md):
   circles writing out whatever is typed.
+- File pick → **Text Path** → Fourier Series → Epicycles: circles drawing a
+  logo or a sketch.
+- Camera → **Text Path** → Fourier Series → Epicycles: circles drawing a
+  silhouette held up to the camera.
 - **Text Path** → Map → a plotter or laser service: the same lines as pen
   moves, with `penDown` saying when to lift.

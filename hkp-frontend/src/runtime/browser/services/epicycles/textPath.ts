@@ -29,7 +29,7 @@ const SLANT = 0.16;
 // Glyph units per em for outline text, so both modes share a scale: a cursive
 // capital reaches 1.72 units above the baseline, a font's cap height ~0.7 em.
 const UNITS_PER_EM = 2.4;
-const REFERENCE_MAX_POINTS = 240;
+export const REFERENCE_MAX_POINTS = 240;
 
 export const OUTLINE_FONTS: Record<OutlineFont, string> = {
   serif: 'bold {size}px Georgia, "Times New Roman", serif',
@@ -270,7 +270,7 @@ export function rasterizeWord(word: string, font: OutlineFont): Raster | null {
   };
 }
 
-type Loop = { pts: Pt[]; minX: number; minY: number; perim: number };
+export type Loop = { pts: Pt[]; minX: number; minY: number; perim: number };
 
 // Directed segments per 2×2 cell, ink always on the right, so every outline
 // comes out as a closed loop.
@@ -392,11 +392,7 @@ export function traceOutlines(mask: Uint8Array, width: number, height: number): 
   return loops;
 }
 
-/**
- * One word's outlines as a single loop: each outline in turn, closed on
- * itself, then a short eased pen-up bridge to the next one. The bridges are
- * what let one Fourier series write several separate shapes.
- */
+/** One word's outlines as a single loop, joined by pen-up bridges (`joinLoops`). */
 export function outlineWord(word: string, raster: Raster): WordShape | null {
   const traced = traceOutlines(raster.mask, raster.width, raster.height);
   if (traced.length === 0) {
@@ -407,7 +403,44 @@ export function outlineWord(word: string, raster: Raster): WordShape | null {
     (p.y - raster.baselineY) / raster.scale,
   ];
   const loops = traced.map((l) => ({ perim: l.perim, pts: l.pts.map(toUnits) }));
+  const { points, penDown } = joinLoops(loops, OUTLINE_BUDGET);
+  const maxCircles = points.length - 1;
+  return {
+    piece: {
+      label: word,
+      points,
+      penDown,
+      reference: loops.map((l) => ({
+        points: decimate(l.pts, REFERENCE_MAX_POINTS),
+        closed: true,
+      })),
+      circles: Math.min(Math.max(120, Math.round(maxCircles * 0.45)), maxCircles),
+    },
+    advance: raster.advance,
+  };
+}
 
+/** One traced outline in drawing units; `perim` only weighs it against the others. */
+export type UnitLoop = { perim: number; pts: Point[] };
+
+/**
+ * How many samples a joined set of outlines gets: `perLoop` for each outline,
+ * kept between `min` and `max`, then shared out by length.
+ */
+export type SampleBudget = { min: number; max: number; perLoop: number };
+
+const OUTLINE_BUDGET: SampleBudget = { min: 260, max: 540, perLoop: 46 };
+
+/**
+ * Several outlines as a single loop: each outline in turn, closed on itself,
+ * then a short eased pen-up bridge to the next one. The bridges are what let
+ * one Fourier series write several separate shapes. Rotates each outline to
+ * start where the previous one ends, in place.
+ */
+export function joinLoops(
+  loops: UnitLoop[],
+  budget: SampleBudget,
+): { points: Point[]; penDown: boolean[] } {
   // Start each outline at the vertex nearest to where the previous one ends.
   for (let i = 1; i < loops.length; i++) {
     const anchor = loops[i - 1].pts[0];
@@ -429,7 +462,10 @@ export function outlineWord(word: string, raster: Raster): WordShape | null {
   const n = loops.length;
   const bridgeCount = n > 1 ? 5 : 0;
   const bridgeTotal = n * bridgeCount;
-  const target = Math.min(540, Math.max(260, Math.round((n * 46 + bridgeTotal) / 2) * 2));
+  const target = Math.min(
+    budget.max,
+    Math.max(budget.min, Math.round((n * budget.perLoop + bridgeTotal) / 2) * 2),
+  );
   const forOutlines = Math.max(n * 12, target - bridgeTotal);
   const totalPerim = loops.reduce((acc, l) => acc + l.perim, 0);
 
@@ -460,20 +496,7 @@ export function outlineWord(word: string, raster: Raster): WordShape | null {
     points.push([...points[points.length - 1]] as Point);
     penDown.push(penDown[penDown.length - 1]);
   }
-  const maxCircles = points.length - 1;
-  return {
-    piece: {
-      label: word,
-      points,
-      penDown,
-      reference: loops.map((l) => ({
-        points: decimate(l.pts, REFERENCE_MAX_POINTS),
-        closed: true,
-      })),
-      circles: Math.min(Math.max(120, Math.round(maxCircles * 0.45)), maxCircles),
-    },
-    advance: raster.advance,
-  };
+  return { points, penDown };
 }
 
 // ---------------------------------------------------------------------------

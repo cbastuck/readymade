@@ -5,7 +5,7 @@ import InputField from "hkp-frontend/src/components/shared/InputField";
 import SelectorField from "hkp-frontend/src/components/shared/SelectorField";
 import RadioGroup from "hkp-frontend/src/ui-components/RadioGroup";
 import Switch from "hkp-frontend/src/ui-components/Switch";
-import type { OutlineFont, TextPathMode } from "./text-path-modes";
+import type { OutlineFont, PictureInk, TextPathMode } from "./text-path-modes";
 
 type PanelState = {
   mode: TextPathMode;
@@ -14,6 +14,10 @@ type PanelState = {
   wrap: number;
   flourish: boolean;
   text: string;
+  threshold: number;
+  ink: PictureInk;
+  detail: number;
+  picture: string;
 };
 
 export default function TextPathUI(props: ServiceUIProps) {
@@ -25,6 +29,10 @@ export default function TextPathUI(props: ServiceUIProps) {
     wrap: 16,
     flourish: true,
     text: "",
+    threshold: 0,
+    ink: "auto",
+    detail: 24,
+    picture: "",
   });
 
   const update = (patch: Partial<PanelState>) => {
@@ -78,6 +86,39 @@ export default function TextPathUI(props: ServiceUIProps) {
           label="Line width"
           value={String(state.wrap)}
           onChange={(v) => update({ wrap: Number(v) })}
+        />
+        <div className="mt-2 border-t pt-2 text-sm font-semibold">Picture</div>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="file"
+            accept="image/*"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                void (service as any).send(file);
+              }
+              e.target.value = "";
+            }}
+          />
+        </label>
+        {state.picture ? (
+          <div className="text-xs text-muted-foreground">Traced: {state.picture}</div>
+        ) : null}
+        <InputField
+          label="Threshold % (0 = auto)"
+          value={String(state.threshold)}
+          onChange={(v) => update({ threshold: Number(v) })}
+        />
+        <RadioGroup
+          title="Ink"
+          options={{ auto: "Auto", dark: "Dark", light: "Light" }}
+          value={state.ink}
+          onChange={(ink) => update({ ink: ink as PictureInk })}
+        />
+        <InputField
+          label="Outlines kept"
+          value={String(state.detail)}
+          onChange={(v) => update({ detail: Number(v) })}
         />
       </div>
     </ServiceUI>
