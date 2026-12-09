@@ -1,4 +1,4 @@
-import { useMemo, useCallback } from "react";
+import { useMemo, useCallback, useRef } from "react";
 import Knob from "hkp-frontend/src/ui-components/Knob";
 import { KnobWidget } from "../../types";
 import { findService } from "../../boardServices";
@@ -6,9 +6,30 @@ import { useFacadeState } from "../../FacadeStateContext";
 import { WidgetRendererProps } from "../widgetRegistry";
 import { serviceForUserInterface } from "hkp-frontend/src/types";
 
-function applyValue(template: unknown, value: number): unknown {
+/** Decimals a step is written with: 0.05 → 2, 1 → 0. */
+export function stepDecimals(step: number): number {
+  if (!Number.isFinite(step) || Number.isInteger(step)) {
+    return 0;
+  }
+  const text = String(step);
+  const exp = text.match(/e-(\d+)$/);
+  if (exp) {
+    return Number(exp[1]);
+  }
+  return text.split(".")[1]?.length ?? 0;
+}
+
+/** The nearest multiple of `step`, kept within min … max, without float noise. */
+export function snapToStep(value: number, step: number, min: number, max: number): number {
+  const s = step > 0 ? step : 1;
+  const snapped = Math.round(value / s) * s;
+  const clamped = Math.min(max, Math.max(min, snapped));
+  return Number(clamped.toFixed(stepDecimals(s)));
+}
+
+export function applyValue(template: unknown, value: number): unknown {
   if (typeof template === "string") {
-    return template.replace(/\{\{value\}\}/g, String(Math.round(value)));
+    return template.replace(/\{\{value\}\}/g, String(value));
   }
   if (Array.isArray(template)) {
     return template.map((item) => applyValue(item, value));
@@ -39,16 +60,23 @@ export function KnobRenderer({
   const { recordSend } = useFacadeState();
 
   const value = panelContext.knobValues[knobKey] ?? widget.defaultValue;
+  const step = widget.step && widget.step > 0 ? widget.step : 1;
+  const shown = snapToStep(value, step, widget.min, widget.max);
+  // The knob turns smoothly; what it says only changes a step at a time, so
+  // a turn within one step sends nothing.
+  const lastSent = useRef<number | undefined>(undefined);
 
   const handleChange = useCallback(
     (v: number) => {
       panelContext.onKnobChange(knobKey, v);
-      if (!service) {
+      const snapped = snapToStep(v, step, widget.min, widget.max);
+      if (!service || snapped === lastSent.current) {
         return;
       }
+      lastSent.current = snapped;
       const configure: Record<string, unknown> = {};
       for (const [k, tmpl] of Object.entries(widget.action.configure)) {
-        configure[k] = applyValue(tmpl, v);
+        configure[k] = applyValue(tmpl, snapped);
       }
       recordSend?.({
         service: widget.action.serviceUuid,
@@ -64,6 +92,9 @@ export function KnobRenderer({
       widget.action.configure,
       knobKey,
       panelContext,
+      step,
+      widget.min,
+      widget.max,
       markBoardChanged,
       recordSend,
     ],
@@ -111,7 +142,7 @@ export function KnobRenderer({
             letterSpacing: "-0.02em",
           }}
         >
-          {Math.round(value)}
+          {shown.toFixed(stepDecimals(step))}
           {unit && (
             <span
               style={{

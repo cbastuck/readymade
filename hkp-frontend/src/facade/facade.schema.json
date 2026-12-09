@@ -695,6 +695,9 @@
             "defaultValue": {
               "type": "number"
             },
+            "step": {
+              "type": "number"
+            },
             "unit": {
               "type": "string"
             },

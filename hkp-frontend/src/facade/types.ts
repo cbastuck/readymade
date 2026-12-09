@@ -425,6 +425,10 @@ export type KnobWidget = {
   min: number;
   max: number;
   defaultValue: number;
+  // What the value moves in: it is snapped to a multiple of this before it is
+  // sent or shown, and the readout shows as many decimals as the step has.
+  // Defaults to 1 — whole numbers — so a knob over 0.2 … 3 needs e.g. 0.1.
+  step?: number;
   // Unit suffix shown next to the numeric readout, e.g. "dB".
   unit?: string;
   // Overall bounding box of the knob widget. The arc radius is derived from

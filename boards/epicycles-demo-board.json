@@ -171,6 +171,7 @@
                   "min": 0.2,
                   "max": 3,
                   "defaultValue": 1,
+                  "step": 0.1,
                   "unit": "×",
                   "action": {
                     "serviceUuid": "epicycles",

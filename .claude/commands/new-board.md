@@ -698,6 +698,10 @@ says so itself (`replace($starts, 'T', ' ')`); SQLite's date functions read both
 
 `{{value}}` in the configure payload is replaced with the current numeric value. Works inside arrays too.
 
+The value moves in `step`s — snapped to a multiple of it before it is sent or shown, the readout
+showing as many decimals as the step has. The default is 1, whole numbers, so a knob over a
+fractional range needs one: `"min": 0.2, "max": 3, "step": 0.1`.
+
 A panel holds each knob's position under its `id`, falling back to the service uuid. Two knobs
 driving the same service — the columns and rows of one image, say — therefore need an `id` each,
 or they share one position and jump on the first drag.
