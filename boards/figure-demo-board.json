@@ -1,0 +1,257 @@
+{
+  "boardName": "Figure",
+  "description": "Little animated figures drawn by rotating circles, as a flipbook. Figure draws a stickman walking in the park, a bouncy car or a talking old man as one closed line per frame, Fourier Series turns each frame into circles, and Epicycles plays them one after the other — each frame replacing the last, round and round.\n\nFewer circles round the figure off until only its rough shape is left; more bring back the cap, the spokes and the spectacles. Frames cuts the movement finer or coarser, and Speed sets how fast the frames go by.",
+  "runtimes": [
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "ui": [
+      {
+        "uuid": "figure",
+        "serviceId": "hookup.to/service/figure",
+        "serviceName": "Figure",
+        "state": {
+          "figure": "stickman",
+          "frames": 16
+        }
+      },
+      {
+        "uuid": "fourier",
+        "serviceId": "hookup.to/service/fourier-series",
+        "serviceName": "Fourier Series",
+        "state": {
+          "samples": 0
+        }
+      },
+      {
+        "uuid": "epicycles",
+        "serviceId": "hookup.to/service/epicycles",
+        "serviceName": "Epicycles",
+        "state": {
+          "playing": true,
+          "speed": 1,
+          "cycleSeconds": 0.25,
+          "circles": 72,
+          "showOriginal": false,
+          "showEpicycles": true,
+          "penLift": true,
+          "loop": true,
+          "flipbook": true,
+          "background": "#07090f",
+          "ink": "#f6b94c"
+        }
+      }
+    ]
+  },
+  "facade": {
+    "layout": "single",
+    "init": [
+      {
+        "type": "process",
+        "serviceUuid": "figure",
+        "payload": "stickman"
+      }
+    ],
+    "panels": [
+      {
+        "id": "draw",
+        "title": "Figure",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
+            {
+              "direction": "row",
+              "gap": 8,
+              "align": "center",
+              "wrap": true,
+              "items": [
+                {
+                  "type": "button",
+                  "label": "Stickman",
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "figure",
+                      "payload": "stickman"
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Car",
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "figure",
+                      "payload": "car"
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Old man",
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "figure",
+                      "payload": "oldman"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "epicycles",
+              "serviceUuid": "epicycles",
+              "height": 460
+            },
+            {
+              "direction": "row",
+              "gap": 16,
+              "align": "center",
+              "wrap": true,
+              "items": [
+                {
+                  "type": "knob",
+                  "id": "circles",
+                  "label": "Circles",
+                  "min": 1,
+                  "max": 255,
+                  "defaultValue": 72,
+                  "action": {
+                    "serviceUuid": "epicycles",
+                    "configure": {
+                      "circles": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "type": "knob",
+                  "id": "frames",
+                  "label": "Frames",
+                  "min": 2,
+                  "max": 64,
+                  "defaultValue": 16,
+                  "action": {
+                    "serviceUuid": "figure",
+                    "configure": {
+                      "frames": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "type": "knob",
+                  "id": "speed",
+                  "label": "Speed",
+                  "min": 0.2,
+                  "max": 3,
+                  "defaultValue": 1,
+                  "step": 0.1,
+                  "unit": "×",
+                  "action": {
+                    "serviceUuid": "epicycles",
+                    "configure": {
+                      "speed": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "direction": "column",
+                  "gap": 6,
+                  "items": [
+                    {
+                      "type": "text",
+                      "label": "Energy",
+                      "source": {
+                        "serviceUuid": "epicycles",
+                        "path": "reconstruction.percent"
+                      },
+                      "placeholder": "—"
+                    },
+                    {
+                      "type": "text",
+                      "label": "Shape error",
+                      "source": {
+                        "serviceUuid": "epicycles",
+                        "path": "reconstruction.shapeErrorPercent"
+                      },
+                      "placeholder": "—"
+                    }
+                  ]
+                },
+                {
+                  "direction": "column",
+                  "gap": 8,
+                  "items": [
+                    {
+                      "direction": "row",
+                      "gap": 8,
+                      "items": [
+                        {
+                          "type": "button",
+                          "label": "Play / Pause",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "playing": "toggle"
+                            }
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "label": "Flipbook",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "flipbook": "toggle"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "direction": "row",
+                      "gap": 8,
+                      "items": [
+                        {
+                          "type": "button",
+                          "label": "Original",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "showOriginal": "toggle"
+                            }
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "label": "Circles",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "showEpicycles": "toggle"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

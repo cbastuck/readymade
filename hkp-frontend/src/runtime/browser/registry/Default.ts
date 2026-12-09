@@ -20,6 +20,7 @@ import InjectorDescriptor from "../services/Injector";
 import TextPathDescriptor from "../services/TextPath";
 import FourierSeriesDescriptor from "../services/FourierSeries";
 import EpicyclesDescriptor from "../services/Epicycles";
+import FigureDescriptor from "../services/Figure";
 
 // Data analysis
 import MapDescriptor from "../services/Map";
@@ -242,6 +243,7 @@ export const defaultRegistry: Array<ServiceModule> = [
   TextPathDescriptor,
   FourierSeriesDescriptor,
   EpicyclesDescriptor,
+  FigureDescriptor,
 ];
 
 export const defaultBundles = [];

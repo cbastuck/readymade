@@ -22,6 +22,16 @@ the page in amber and the circles move on to the next, so a sentence builds
 up word by word. After the last word the circles keep tracing it, or, with
 `loop`, start the sentence over.
 
+### As a flipbook
+
+With `flipbook` on, nothing stays on the page: each line replaces the one
+before and is drawn whole from the start, while the circles sweep round it
+once. That is how the frames of an animation play, such as a
+[Figure](figure.md) walking, bouncing or talking. Together with `loop` and
+a short `cycleSeconds` (a quarter of a second gives four frames a second),
+the circles play the frames round and round. A lap event still goes down the
+pipeline for every frame.
+
 The look: a dark field with a dot grid, the original line faintly dashed
 underneath, the circles in cyan where they turn counter-clockwise and violet
 where they turn clockwise, and a glowing pen tip. A line at the top says which
@@ -97,6 +107,7 @@ the writing — speak the word, capture the drawing, move on to the next text.
 | `showEpicycles` | `boolean` | `true` | Draw the circles and their arms (the pen tip is always drawn) |
 | `penLift` | `boolean` | `true` | Lift the pen where the line says to |
 | `loop` | `boolean` | `false` | Start over after the last word |
+| `flipbook` | `boolean` | `false` | Each line replaces the one before and is drawn whole, for the frames of an animation |
 | `background` | `string` | `"#07090f"` | The canvas behind the drawing, as `#rgb` or `#rrggbb` |
 | `ink` | `string` | `"#f6b94c"` | What the words are written in; the trace, its glow and the pen tip are tinted from it |
 
@@ -156,3 +167,5 @@ on a browser runtime.
   word as it is finished.
 - **Epicycles** → Filter (`event === "complete"`) → Speech Synth: read the
   sentence aloud once it is written.
+- [Figure](figure.md) → [Fourier Series](fourier-series.md) → **Epicycles**
+  (`flipbook`, `loop`): an animated figure drawn by circles.

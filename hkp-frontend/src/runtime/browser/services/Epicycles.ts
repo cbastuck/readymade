@@ -3,14 +3,15 @@
  * Service ID: hookup.to/service/epicycles
  * Service Name: Epicycles
  * Key Config: playing, speed, cycleSeconds, circles, showOriginal, showEpicycles, penLift, loop,
- *             background, ink
+ *             flipbook, background, ink
  * Commands (configure): restart: true; any on/off setting also takes "toggle"
  * IO: in={ bounds, pieces: [{ dc, terms, ... }] } (Fourier Series output)
  *     -> out=lap events, emitted as they happen:
  *        { event: "lap", piece, label, lap } and { event: "complete", labels }
  *
  * Draws rotating circles writing out each piece in turn, one lap per piece,
- * finished pieces staying on the page. The service keeps the clock — when the
+ * finished pieces staying on the page — or, as a flipbook, each piece
+ * replacing the one before, for the frames of an animation. The service keeps the clock — when the
  * sequence started, how fast it runs, whether it is paused — and every view
  * (its panel, the facade's `epicycles` widget) works out the current angle from
  * it on each animation frame, so all of them show the same moment and nothing
@@ -51,6 +52,9 @@ export type EpicyclesState = {
   penLift: boolean;
   // Starts over after the last piece instead of tracing it on.
   loop: boolean;
+  // Each piece replaces the one before and is drawn whole from the start —
+  // the frames of an animation — instead of being written out and kept.
+  flipbook: boolean;
   // The canvas behind the drawing, as "#rrggbb".
   background: string;
   // What the words are written in, as "#rrggbb"; glows and highlights are
@@ -94,7 +98,7 @@ export type EpicyclesFrame = {
   version: number;
 };
 
-type Flag = "playing" | "showOriginal" | "showEpicycles" | "penLift" | "loop";
+type Flag = "playing" | "showOriginal" | "showEpicycles" | "penLift" | "loop" | "flipbook";
 
 // Every on/off setting also takes "toggle", so one facade button can flip it.
 type Configure = Partial<Omit<EpicyclesState, Flag | "reconstruction">> & {
@@ -104,7 +108,13 @@ type Configure = Partial<Omit<EpicyclesState, Flag | "reconstruction">> & {
 };
 
 const NUMERIC: Array<keyof EpicyclesState> = ["speed", "cycleSeconds", "circles"];
-const FLAGS: Array<keyof EpicyclesState> = ["showOriginal", "showEpicycles", "penLift", "loop"];
+const FLAGS: Array<keyof EpicyclesState> = [
+  "showOriginal",
+  "showEpicycles",
+  "penLift",
+  "loop",
+  "flipbook",
+];
 
 function isSeriesPiece(value: unknown): value is SeriesPiece {
   const v = value as SeriesPiece;
@@ -167,6 +177,7 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
       showEpicycles: true,
       penLift: true,
       loop: false,
+      flipbook: false,
       background: DEFAULT_BACKGROUND,
       ink: DEFAULT_INK,
       reconstruction: null,

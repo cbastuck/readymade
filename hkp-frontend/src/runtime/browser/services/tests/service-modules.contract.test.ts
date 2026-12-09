@@ -20,6 +20,7 @@ const SERVICE_DESCRIPTOR_FILES = new Set([
   "Camera.ts",
   "Canvas.ts",
   "Epicycles.ts",
+  "Figure.ts",
   "FourierSeries.ts",
   "TextPath.ts",
   "ChunkedFileProvider.tsx",

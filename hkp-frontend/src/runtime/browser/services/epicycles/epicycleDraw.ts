@@ -85,13 +85,16 @@ export class EpicycleRenderer {
     const { s, ox, oy } = this.transform;
     const count = series.pieces.length;
     const pos = positionAt(frame.phase, count, state.loop);
+    // A flipbook shows one frame at a time, whole from the start.
+    const shown = state.flipbook ? [this.pieces[pos.piece]] : this.pieces;
+    const firstLap = state.flipbook ? false : pos.firstLap;
 
     if (state.showOriginal) {
       ctx.save();
       ctx.strokeStyle = scheme.original;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 5]);
-      for (const piece of this.pieces) {
+      for (const piece of shown) {
         if (piece.reference) {
           ctx.stroke(piece.reference);
         }
@@ -100,20 +103,22 @@ export class EpicycleRenderer {
     }
 
     // Words already written.
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    for (let i = 0; i < pos.piece; i++) {
-      strokeFinished(ctx, this.pieces[i].full, ink);
+    if (!state.flipbook) {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let i = 0; i < pos.piece; i++) {
+        strokeFinished(ctx, this.pieces[i].full, ink);
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
     // The word being written.
     const active = series.pieces[pos.piece];
     const cached = this.pieces[pos.piece];
     const tip = evaluateSeries(active.dc, active.terms, pos.t, cached.circles);
     const tipPx: Point = [ox + tip[0] * s, oy + tip[1] * s];
-    drawTrace(ctx, cached, pos.t, pos.firstLap, tipPx, this.transform, ink);
+    drawTrace(ctx, cached, pos.t, firstLap, tipPx, this.transform, ink);
     drawCircles(ctx, active, cached.circles, pos.t, state.showEpicycles, this.transform, scheme, ink);
 
     drawStatus(ctx, active, cached, pos.piece, count, scheme);

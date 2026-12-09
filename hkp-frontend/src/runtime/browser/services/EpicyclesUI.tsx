@@ -16,6 +16,7 @@ type PanelState = {
   showEpicycles: boolean;
   penLift: boolean;
   loop: boolean;
+  flipbook: boolean;
   background: string;
   ink: string;
 };
@@ -30,6 +31,7 @@ export default function EpicyclesUI(props: ServiceUIProps) {
     showEpicycles: true,
     penLift: true,
     loop: false,
+    flipbook: false,
     background: "#07090f",
     ink: "#f6b94c",
   });
@@ -113,6 +115,11 @@ export default function EpicyclesUI(props: ServiceUIProps) {
             title="Loop"
             checked={state.loop}
             onCheckedChange={(loop) => update({ loop })}
+          />
+          <Switch
+            title="Flipbook"
+            checked={state.flipbook}
+            onCheckedChange={(flipbook) => update({ flipbook })}
           />
         </div>
       </div>
