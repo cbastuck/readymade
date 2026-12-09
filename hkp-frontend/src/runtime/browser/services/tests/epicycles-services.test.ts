@@ -27,6 +27,13 @@ import {
   traceOutlines,
 } from "../epicycles/textPath";
 import { curveMask } from "../epicycles/epicycleDraw";
+import {
+  DEFAULT_BACKGROUND,
+  DEFAULT_INK,
+  inkFor,
+  normalizeHex,
+  schemeFor,
+} from "../epicycles/colors";
 
 const TWO_PI = Math.PI * 2;
 
@@ -371,6 +378,20 @@ describe("Epicycles service", () => {
     expect(svc.phase()).toBe(0);
   });
 
+  it("takes a background and an ink colour, refusing what is not one", () => {
+    const { svc, app } = create();
+    expect(svc.state.background).toBe(DEFAULT_BACKGROUND);
+    svc.configure({ background: "#FFF", ink: "#1f2937" });
+    expect(svc.state).toMatchObject({ background: "#ffffff", ink: "#1f2937" });
+    expect(app.notify).toHaveBeenCalledWith(svc, { background: "#ffffff", ink: "#1f2937" });
+
+    svc.configure({ ink: "blue" });
+    expect(svc.state.ink).toBe("#1f2937");
+    expect(app.sendAction).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "notification" }),
+    );
+  });
+
   it("flips an on/off setting on toggle", () => {
     const { svc, app } = create();
     svc.configure({ showOriginal: "toggle" });
@@ -421,6 +442,39 @@ describe("Epicycles service", () => {
     expect(seriesFrom({ hello: 1 })).toBeNull();
     expect(svc.process("text")).toBeNull();
     expect(svc.frame().series).toBeNull();
+  });
+});
+
+describe("colours", () => {
+  it("reads #rgb and #rrggbb, and nothing else", () => {
+    expect(normalizeHex("#ABC")).toBe("#aabbcc");
+    expect(normalizeHex(" #07090F ")).toBe("#07090f");
+    expect(normalizeHex("red")).toBeNull();
+    expect(normalizeHex("#12345")).toBeNull();
+  });
+
+  it("gives back the prototype's colours for the defaults", () => {
+    expect(schemeFor(DEFAULT_BACKGROUND).centre).toBe("#11182b");
+    const ink = inkFor(DEFAULT_INK);
+    expect(ink.trace).toBe("#ffd166");
+    expect(ink.at(0.68)).toBe("rgba(246, 185, 76, 0.68)");
+  });
+
+  it("tints from any ink, lighter for the trace and the tip", () => {
+    const ink = inkFor("#ff0000");
+    expect(ink.at(0.5)).toBe("rgba(255, 0, 0, 0.5)");
+    expect(ink.trace).toBe("rgb(255, 64, 64)");
+    expect(ink.tip).toBe("rgb(255, 230, 230)");
+  });
+
+  it("darkens the grid, the original and the text on a light background", () => {
+    const light = schemeFor("#ffffff");
+    const dark = schemeFor("#101010");
+    expect(light.text).not.toBe(dark.text);
+    expect(light.original).toMatch(/^rgba\(40, 56, 90/);
+    expect(dark.edge).toBe("rgb(16, 16, 16)");
+    expect(light.ccwRing).not.toBe(dark.ccwRing);
+    expect(schemeFor(DEFAULT_BACKGROUND).ccwRing).toBe("94, 208, 255");
   });
 });
 

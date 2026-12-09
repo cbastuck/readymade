@@ -328,6 +328,7 @@ or a widget leaf with a `"type"` field. Widgets reference services by `serviceUu
 | `button`           | Sends a configure or `process` action to a service, or a board action      |
 | `text-input`       | Text field; `$$input` in the configure payload becomes the typed value     |
 | `knob`             | Rotary control; `{{value}}` in configure payload becomes the numeric value |
+| `color-picker`     | Colour swatch and picker; `{{value}}` in configure payload becomes `#rrggbb` |
 | `level-meter`      | Vertical bar driven by a service notification                              |
 | `canvas`           | Embeds a Canvas service's drawing surface                                  |
 | `camera`           | Live camera; the frame it captures goes down the pipeline                   |

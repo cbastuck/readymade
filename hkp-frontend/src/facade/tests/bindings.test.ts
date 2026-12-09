@@ -168,6 +168,16 @@ const cases: Record<
     widget: { serviceUuid: "seen" },
     bindings: [{ role: "shows", service: "seen", surface: true }],
   },
+  "color-picker": {
+    widget: {
+      source: { serviceUuid: "paint", path: "background" },
+      action: { serviceUuid: "paint", configure: { background: "{{value}}" } },
+    },
+    bindings: [
+      { role: "shows", service: "paint", path: "background" },
+      { role: "sends", service: "paint", verb: "configure", keys: ["background"] },
+    ],
+  },
   epicycles: {
     widget: { serviceUuid: "circles" },
     bindings: [{ role: "shows", service: "circles", surface: true }],

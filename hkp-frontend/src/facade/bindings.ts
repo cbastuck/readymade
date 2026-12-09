@@ -88,6 +88,7 @@ const DISCOVERY: Record<FacadeWidget["type"], "by-shape" | SurfaceBindings> = {
   "qr-code": "by-shape",
   "file-pick": "by-shape",
   knob: "by-shape",
+  "color-picker": "by-shape",
   "level-meter": "by-shape",
   "bipolar-meter": "by-shape",
   "line-chart": "by-shape",

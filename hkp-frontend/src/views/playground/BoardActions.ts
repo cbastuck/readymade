@@ -109,6 +109,14 @@ export function remapFacadeUuids(
           ...widget,
           action: remapAction(widget.action)!,
         };
+      case "color-picker":
+        return {
+          ...widget,
+          action: remapAction(widget.action)!,
+          source: widget.source
+            ? { ...widget.source, serviceUuid: remap(widget.source.serviceUuid) }
+            : undefined,
+        };
       case "level-meter":
         return {
           ...widget,

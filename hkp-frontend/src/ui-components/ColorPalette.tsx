@@ -243,17 +243,25 @@ const paletteRGB = [
   "#6e6a69",
 ];
 
-type Props = { onChange: (color: string) => void };
+type Props = {
+  onChange: (color: string) => void;
+  // Swatches to offer instead of the built-in pastel palette.
+  colors?: string[];
+};
 
-export default function ColorPalette({ onChange }: Props) {
+export default function ColorPalette({ onChange, colors = paletteRGB }: Props) {
   return (
     <div className="flex flex-col gap-1">
       <h2>Palette</h2>
       <div className="grid grid-cols-11 gap-1">
-        {paletteRGB.map((presetColor, index) => (
+        {colors.map((presetColor, index) => (
           <button
             key={index}
-            style={{ background: presetColor }}
+            style={{
+              background: presetColor,
+              // So a swatch the colour of the popover still shows.
+              boxShadow: "inset 0 0 0 1px rgba(0, 0, 0, 0.12)",
+            }}
             onClick={() => onChange(presetColor)}
             className="w-10 h-5"
           />

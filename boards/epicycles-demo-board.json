@@ -45,7 +45,9 @@
           "showOriginal": true,
           "showEpicycles": true,
           "penLift": true,
-          "loop": false
+          "loop": false,
+          "background": "#07090f",
+          "ink": "#f6b94c"
         }
       },
       {
@@ -78,7 +80,7 @@
               "type": "text-input",
               "label": "Write",
               "placeholder": "a word or a sentence",
-              "defaultValue": "ready to draw",
+              "defaultValue": "ready",
               "submitLabel": "Draw",
               "actions": [
                 {
@@ -198,6 +200,62 @@
                         "path": "reconstruction.shapeErrorPercent"
                       },
                       "placeholder": "—"
+                    }
+                  ]
+                },
+                {
+                  "direction": "row",
+                  "gap": 12,
+                  "items": [
+                    {
+                      "type": "color-picker",
+                      "label": "Background",
+                      "defaultValue": "#07090f",
+                      "source": {
+                        "serviceUuid": "epicycles",
+                        "path": "background"
+                      },
+                      "palette": [
+                        "#07090f",
+                        "#0b1d2a",
+                        "#1a1033",
+                        "#1f2937",
+                        "#3b2f2f",
+                        "#f7f3e9",
+                        "#eef2f7",
+                        "#ffffff"
+                      ],
+                      "action": {
+                        "serviceUuid": "epicycles",
+                        "configure": {
+                          "background": "{{value}}"
+                        }
+                      }
+                    },
+                    {
+                      "type": "color-picker",
+                      "label": "Ink",
+                      "defaultValue": "#f6b94c",
+                      "source": {
+                        "serviceUuid": "epicycles",
+                        "path": "ink"
+                      },
+                      "palette": [
+                        "#f6b94c",
+                        "#ff6b6b",
+                        "#5ed0ff",
+                        "#a78bfa",
+                        "#7ee081",
+                        "#ffffff",
+                        "#1f2937",
+                        "#b91c1c"
+                      ],
+                      "action": {
+                        "serviceUuid": "epicycles",
+                        "configure": {
+                          "ink": "{{value}}"
+                        }
+                      }
                     }
                   ]
                 },

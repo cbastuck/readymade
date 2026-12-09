@@ -97,6 +97,8 @@ the writing — speak the word, capture the drawing, move on to the next text.
 | `showEpicycles` | `boolean` | `true` | Draw the circles and their arms (the pen tip is always drawn) |
 | `penLift` | `boolean` | `true` | Lift the pen where the line says to |
 | `loop` | `boolean` | `false` | Start over after the last word |
+| `background` | `string` | `"#07090f"` | The canvas behind the drawing, as `#rgb` or `#rrggbb` |
+| `ink` | `string` | `"#f6b94c"` | What the words are written in; the trace, its glow and the pen tip are tinted from it |
 
 Two more things a configure can say: `"restart": true` starts the sequence
 from the first word, and any on/off setting above takes `"toggle"` instead of
@@ -132,8 +134,15 @@ around it configure the service:
 { "type": "text", "label": "Energy",
   "source": { "serviceUuid": "epicycles", "path": "reconstruction.percent" } },
 { "type": "text", "label": "Shape error",
-  "source": { "serviceUuid": "epicycles", "path": "reconstruction.shapeErrorPercent" } }
+  "source": { "serviceUuid": "epicycles", "path": "reconstruction.shapeErrorPercent" } },
+{ "type": "color-picker", "label": "Ink", "defaultValue": "#f6b94c",
+  "source": { "serviceUuid": "epicycles", "path": "ink" },
+  "action": { "serviceUuid": "epicycles", "configure": { "ink": "{{value}}" } } }
 ```
+
+On a light background the grid, the faint original and the text at the top
+turn dark so they stay visible, and the circles take deeper tones of their
+cyan and violet.
 
 The widget draws a service in the browser showing the facade, so it belongs
 on a browser runtime.

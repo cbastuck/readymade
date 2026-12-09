@@ -14,6 +14,8 @@ import ColorPalette from "./ColorPalette";
 
 interface ColorPickerProps {
   showPaletteOnly?: boolean;
+  // Swatches to offer; the built-in palette when absent.
+  palette?: string[];
   value: string;
   onChange: (value: string) => void;
   onBlur?: () => void;
@@ -26,6 +28,7 @@ const ColorPicker = forwardRef<
   (
     {
       showPaletteOnly,
+      palette,
       disabled,
       value,
       onChange,
@@ -83,7 +86,7 @@ const ColorPicker = forwardRef<
             </>
           )}
 
-          <ColorPalette onChange={onChange} />
+          <ColorPalette onChange={onChange} colors={palette} />
         </PopoverContent>
       </Popover>
     );

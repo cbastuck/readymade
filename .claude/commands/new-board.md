@@ -702,6 +702,23 @@ A panel holds each knob's position under its `id`, falling back to the service u
 driving the same service — the columns and rows of one image, say — therefore need an `id` each,
 or they share one position and jump on the first drag.
 
+**color-picker** — a swatch that opens a colour picker (hue/saturation field, hex input, swatches)
+and configures a service with the colour, the way a knob does with its number: `{{value}}` in the
+payload becomes `"#rrggbb"`, nested objects and arrays included. `source` points at where the
+service keeps the colour in force, so the swatch shows that after a reload; `palette` replaces the
+built-in swatches. While the picker is dragged it sends at most one configure per animation frame.
+
+```json
+{
+  "type": "color-picker",
+  "label": "Background",
+  "defaultValue": "#07090f",
+  "source": { "serviceUuid": "epicycles-svc", "path": "background" },
+  "palette": ["#07090f", "#1f2937", "#ffffff"],
+  "action": { "serviceUuid": "epicycles-svc", "configure": { "background": "{{value}}" } }
+}
+```
+
 **level-meter** — vertical bar driven by a service notification:
 
 ```json

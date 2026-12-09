@@ -22,6 +22,7 @@ import {
   formatShapeError,
   shapeError,
 } from "./fourier";
+import { DEFAULT_BACKGROUND, Ink, Scheme, inkFor, schemeFor } from "./colors";
 
 const TWO_PI = Math.PI * 2;
 // Points per lap of each reconstructed curve.
@@ -64,10 +65,14 @@ export class EpicycleRenderer {
   private transform: Transform = { s: 1, ox: 0, oy: 0 };
 
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, frame: EpicyclesFrame | null) {
-    drawBackground(ctx, width, height);
+    const { scheme, ink } = this.colors(
+      frame?.state.background ?? DEFAULT_BACKGROUND,
+      frame?.state.ink ?? "",
+    );
+    drawBackground(ctx, width, height, scheme);
     const series = frame?.series;
     if (!frame || !series || series.pieces.length === 0) {
-      drawHint(ctx, width, height, "Waiting for something to draw");
+      drawHint(ctx, width, height, "Waiting for something to draw", scheme);
       return;
     }
 
@@ -83,7 +88,7 @@ export class EpicycleRenderer {
 
     if (state.showOriginal) {
       ctx.save();
-      ctx.strokeStyle = "rgba(176, 198, 238, 0.24)";
+      ctx.strokeStyle = scheme.original;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 5]);
       for (const piece of this.pieces) {
@@ -99,7 +104,7 @@ export class EpicycleRenderer {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     for (let i = 0; i < pos.piece; i++) {
-      strokeFinished(ctx, this.pieces[i].full);
+      strokeFinished(ctx, this.pieces[i].full, ink);
     }
     ctx.restore();
 
@@ -108,10 +113,22 @@ export class EpicycleRenderer {
     const cached = this.pieces[pos.piece];
     const tip = evaluateSeries(active.dc, active.terms, pos.t, cached.circles);
     const tipPx: Point = [ox + tip[0] * s, oy + tip[1] * s];
-    drawTrace(ctx, cached, pos.t, pos.firstLap, tipPx, this.transform);
-    drawCircles(ctx, active, cached.circles, pos.t, state.showEpicycles, this.transform);
+    drawTrace(ctx, cached, pos.t, pos.firstLap, tipPx, this.transform, ink);
+    drawCircles(ctx, active, cached.circles, pos.t, state.showEpicycles, this.transform, scheme, ink);
 
-    drawStatus(ctx, active, cached, pos.piece, count);
+    drawStatus(ctx, active, cached, pos.piece, count, scheme);
+  }
+
+  private colorKey = "";
+  private colorCache: { scheme: Scheme; ink: Ink } | null = null;
+
+  private colors(background: string, inkColor: string) {
+    const key = `${background}|${inkColor}`;
+    if (!this.colorCache || key !== this.colorKey) {
+      this.colorCache = { scheme: schemeFor(background), ink: inkFor(inkColor) };
+      this.colorKey = key;
+    }
+    return this.colorCache;
   }
 
   private rebuild(frame: EpicyclesFrame, width: number, height: number) {
@@ -201,11 +218,11 @@ function referencePath(piece: SeriesPiece, tf: Transform): Path2D | null {
   return path;
 }
 
-function strokeFinished(ctx: CanvasRenderingContext2D, path: Path2D) {
-  ctx.strokeStyle = "rgba(246, 185, 76, 0.16)";
+function strokeFinished(ctx: CanvasRenderingContext2D, path: Path2D, ink: Ink) {
+  ctx.strokeStyle = ink.at(0.16);
   ctx.lineWidth = 6.5;
   ctx.stroke(path);
-  ctx.strokeStyle = "rgba(246, 185, 76, 0.68)";
+  ctx.strokeStyle = ink.at(0.68);
   ctx.lineWidth = 2.1;
   ctx.stroke(path);
 }
@@ -248,6 +265,7 @@ function drawTrace(
   firstLap: boolean,
   tip: Point,
   tf: Transform,
+  ink: Ink,
 ) {
   const res = piece.curve.length;
   const index = Math.floor((t / TWO_PI) * res);
@@ -256,27 +274,27 @@ function drawTrace(
   ctx.lineJoin = "round";
 
   // A faint preview of the whole word, so a change of circle count shows at once.
-  ctx.strokeStyle = firstLap ? "rgba(246, 185, 76, 0.12)" : "rgba(246, 185, 76, 0.22)";
+  ctx.strokeStyle = firstLap ? ink.at(0.12) : ink.at(0.22);
   ctx.lineWidth = 1.4;
   ctx.stroke(piece.full);
 
   if (firstLap) {
     const path = rangePath(piece.curve, piece.mask, 0, Math.min(index, res - 1), tip, tf);
-    ctx.strokeStyle = "rgba(246, 185, 76, 0.24)";
+    ctx.strokeStyle = ink.at(0.24);
     ctx.lineWidth = 7.5;
     ctx.stroke(path);
-    ctx.strokeStyle = "#ffd166";
+    ctx.strokeStyle = ink.trace;
     ctx.lineWidth = 2.4;
     ctx.stroke(path);
   } else {
-    strokeFinished(ctx, piece.full);
+    strokeFinished(ctx, piece.full, ink);
     // A bright ribbon following the pen over the last quarter lap.
     const tail = Math.floor(res * 0.24);
     const path = rangePath(piece.curve, piece.mask, index - tail, tail, tip, tf);
-    ctx.strokeStyle = "rgba(255, 209, 102, 0.28)";
+    ctx.strokeStyle = ink.ribbonGlow;
     ctx.lineWidth = 7.5;
     ctx.stroke(path);
-    ctx.strokeStyle = "#ffe28a";
+    ctx.strokeStyle = ink.ribbon;
     ctx.lineWidth = 2.6;
     ctx.stroke(path);
   }
@@ -290,13 +308,15 @@ function drawCircles(
   t: number,
   showCircles: boolean,
   tf: Transform,
+  scheme: Scheme,
+  ink: Ink,
 ) {
   let [x, y] = px(piece.dc, tf);
   const limit = Math.min(circles, piece.terms.length);
   ctx.save();
 
   if (showCircles) {
-    ctx.fillStyle = "rgba(148, 175, 225, 0.45)";
+    ctx.fillStyle = scheme.anchor;
     ctx.beginPath();
     ctx.arc(x, y, 2.5, 0, TWO_PI);
     ctx.fill();
@@ -315,17 +335,13 @@ function drawCircles(
       const ccw = term.freq > 0;
       const alpha = Math.min(1, 0.22 + Math.sqrt(r) * 0.055);
 
-      ctx.strokeStyle = ccw
-        ? `rgba(94, 208, 255, ${(0.28 * alpha).toFixed(3)})`
-        : `rgba(167, 139, 250, ${(0.28 * alpha).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${ccw ? scheme.ccwRing : scheme.cwRing}, ${(0.28 * alpha).toFixed(3)})`;
       ctx.lineWidth = r > 18 ? 1.2 : 0.9;
       ctx.beginPath();
       ctx.arc(prevX, prevY, r, 0, TWO_PI);
       ctx.stroke();
 
-      ctx.strokeStyle = ccw
-        ? `rgba(148, 226, 255, ${(0.62 * alpha).toFixed(3)})`
-        : `rgba(196, 176, 255, ${(0.62 * alpha).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(${ccw ? scheme.ccwArm : scheme.cwArm}, ${(0.62 * alpha).toFixed(3)})`;
       ctx.lineWidth = r > 18 ? 1.35 : 1.0;
       ctx.beginPath();
       ctx.moveTo(prevX, prevY);
@@ -333,7 +349,7 @@ function drawCircles(
       ctx.stroke();
 
       if (r > 6) {
-        ctx.fillStyle = "rgba(226, 238, 255, 0.55)";
+        ctx.fillStyle = scheme.pin;
         ctx.beginPath();
         ctx.arc(x, y, 1.6, 0, TWO_PI);
         ctx.fill();
@@ -342,43 +358,48 @@ function drawCircles(
   }
 
   const glow = ctx.createRadialGradient(x, y, 0, x, y, 16);
-  glow.addColorStop(0, "rgba(255, 240, 185, 0.95)");
-  glow.addColorStop(0.35, "rgba(246, 185, 76, 0.55)");
-  glow.addColorStop(1, "rgba(246, 185, 76, 0)");
+  glow.addColorStop(0, ink.tipGlow);
+  glow.addColorStop(0.35, ink.at(0.55));
+  glow.addColorStop(1, ink.at(0));
   ctx.fillStyle = glow;
   ctx.beginPath();
   ctx.arc(x, y, 16, 0, TWO_PI);
   ctx.fill();
 
-  ctx.fillStyle = "#fff9e6";
+  ctx.fillStyle = ink.tip;
   ctx.beginPath();
   ctx.arc(x, y, 3.4, 0, TWO_PI);
   ctx.fill();
   ctx.restore();
 }
 
-export function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: number) {
+export function drawBackground(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  scheme: Scheme,
+) {
   const cx = w * 0.5;
   const cy = h * 0.42;
   const reach = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy));
   const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, reach);
-  bg.addColorStop(0, "#11182b");
-  bg.addColorStop(0.72, "#07090f");
-  bg.addColorStop(1, "#07090f");
+  bg.addColorStop(0, scheme.centre);
+  bg.addColorStop(0.72, scheme.edge);
+  bg.addColorStop(1, scheme.edge);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
   const spacing = 32;
   const offX = (w % spacing) * 0.5;
   const offY = (h % spacing) * 0.5;
-  ctx.fillStyle = "rgba(148, 175, 225, 0.11)";
+  ctx.fillStyle = scheme.grid;
   for (let y = offY; y < h; y += spacing) {
     for (let x = offX; x < w; x += spacing) {
       ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
     }
   }
 
-  ctx.strokeStyle = "rgba(148, 175, 225, 0.06)";
+  ctx.strokeStyle = scheme.axes;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(w * 0.5, 0);
@@ -390,9 +411,15 @@ export function drawBackground(ctx: CanvasRenderingContext2D, w: number, h: numb
 
 const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif';
 
-function drawHint(ctx: CanvasRenderingContext2D, w: number, h: number, text: string) {
+function drawHint(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  text: string,
+  scheme: Scheme,
+) {
   ctx.save();
-  ctx.fillStyle = "#627392";
+  ctx.fillStyle = scheme.hint;
   ctx.font = `13px ${FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -406,6 +433,7 @@ function drawStatus(
   cached: CachedPiece,
   index: number,
   count: number,
+  scheme: Scheme,
 ) {
   const parts = [
     count > 1 ? `${index + 1} / ${count}` : null,
@@ -417,7 +445,7 @@ function drawStatus(
   ctx.save();
   ctx.font = `12px ${FONT}`;
   ctx.textBaseline = "top";
-  ctx.fillStyle = "#93a4c3";
+  ctx.fillStyle = scheme.text;
   ctx.fillText(parts.join("  ·  "), 12, 10);
   ctx.restore();
 }

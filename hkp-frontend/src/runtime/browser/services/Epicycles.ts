@@ -2,7 +2,8 @@
  * Service Documentation
  * Service ID: hookup.to/service/epicycles
  * Service Name: Epicycles
- * Key Config: playing, speed, cycleSeconds, circles, showOriginal, showEpicycles, penLift, loop
+ * Key Config: playing, speed, cycleSeconds, circles, showOriginal, showEpicycles, penLift, loop,
+ *             background, ink
  * Commands (configure): restart: true; any on/off setting also takes "toggle"
  * IO: in={ bounds, pieces: [{ dc, terms, ... }] } (Fourier Series output)
  *     -> out=lap events, emitted as they happen:
@@ -20,6 +21,7 @@ import { AppInstance, ServiceClass } from "hkp-frontend/src/types";
 import ServiceBase from "./ServiceBase";
 import EpicyclesUI from "./EpicyclesUI";
 import { lapOutcome, positionAt } from "./epicycles/clock";
+import { DEFAULT_BACKGROUND, DEFAULT_INK, normalizeHex } from "./epicycles/colors";
 import {
   SeriesPiece,
   SeriesSet,
@@ -49,6 +51,11 @@ export type EpicyclesState = {
   penLift: boolean;
   // Starts over after the last piece instead of tracing it on.
   loop: boolean;
+  // The canvas behind the drawing, as "#rrggbb".
+  background: string;
+  // What the words are written in, as "#rrggbb"; glows and highlights are
+  // tinted from it.
+  ink: string;
   // How well the word being drawn is reconstructed. Kept current for a facade
   // to show, never saved with the board.
   reconstruction: Reconstruction | null;
@@ -160,6 +167,8 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
       showEpicycles: true,
       penLift: true,
       loop: false,
+      background: DEFAULT_BACKGROUND,
+      ink: DEFAULT_INK,
       reconstruction: null,
     });
     this.anchorTime = this.now();
@@ -291,6 +300,20 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
         (this.state as Record<string, unknown>)[key] = value;
         (changed as Record<string, unknown>)[key] = value;
         this.drawVersion++;
+      }
+    }
+    for (const key of ["background", "ink"] as const) {
+      if (config[key] === undefined) {
+        continue;
+      }
+      const color = normalizeHex(config[key]);
+      if (!color) {
+        this.pushErrorNotification(`${key} must be a colour like "#1a2b3c"`);
+        continue;
+      }
+      if (color !== this.state[key]) {
+        this.state[key] = color;
+        changed[key] = color;
       }
     }
     if (config.restart) {

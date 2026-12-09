@@ -752,6 +752,59 @@
             },
             "type": {
               "type": "string",
+              "const": "color-picker"
+            },
+            "label": {
+              "type": "string"
+            },
+            "defaultValue": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/definitions/FacadeWidgetSource"
+            },
+            "palette": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "action": {
+              "type": "object",
+              "properties": {
+                "serviceUuid": {
+                  "type": "string"
+                },
+                "configure": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "serviceUuid",
+                "configure"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visibleTo": {
+              "type": "string",
+              "const": "owner"
+            },
+            "grow": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
               "const": "level-meter"
             },
             "source": {

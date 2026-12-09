@@ -371,6 +371,31 @@ export type KnobMarker = {
   text: string;
 };
 
+// A colour to pick — a background, an ink, a theme — sent to a service the way
+// a knob sends its number: `{{value}}` in the configure payload becomes the
+// colour, as "#rrggbb". A swatch that opens a picker with a hex field and
+// swatches to choose from.
+export type ColorPickerWidget = {
+  type: "color-picker";
+  label?: string;
+  // The colour shown before anything is picked, as "#rgb" or "#rrggbb".
+  defaultValue?: string;
+  // Where the service says which colour is in force, so the swatch shows that
+  // rather than what this widget last sent — after a reload, or when something
+  // else changed it.
+  source?: FacadeWidgetSource;
+  // Swatches offered under the picker. Defaults to a built-in palette.
+  palette?: string[];
+  action: {
+    serviceUuid: string;
+    // configure payload sent as the colour changes. Strings may contain
+    // "{{value}}", replaced with the colour; nested objects and arrays are
+    // filled in the same way. While the picker is dragged, at most one
+    // configure is sent per animation frame.
+    configure: Record<string, unknown>;
+  };
+};
+
 export type LevelMeterWidget = {
   type: "level-meter";
   source: FacadeWidgetSource;
@@ -858,6 +883,7 @@ export type FacadeWidget =
   | QrCodeWidget
   | FilePickWidget
   | KnobWidget
+  | ColorPickerWidget
   | LevelMeterWidget
   | BipolarMeterWidget
   | LineChartWidget

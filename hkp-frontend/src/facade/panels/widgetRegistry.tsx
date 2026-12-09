@@ -1,6 +1,7 @@
 import { BoardContextState } from "hkp-frontend/src/BoardContext";
 import { FacadeWidget } from "../types";
 import { KnobRenderer } from "./renderers/KnobRenderer";
+import { ColorPickerRenderer } from "./renderers/ColorPickerRenderer";
 import { LevelMeterRenderer } from "./renderers/LevelMeterRenderer";
 import { ButtonRenderer } from "./renderers/ButtonRenderer";
 import { TextInputRenderer } from "./renderers/TextInputRenderer";
@@ -39,6 +40,7 @@ export const widgetRegistry: Record<
   React.FC<WidgetRendererProps<any>>
 > = {
   knob: KnobRenderer,
+  "color-picker": ColorPickerRenderer,
   "level-meter": LevelMeterRenderer,
   button: ButtonRenderer,
   "text-input": TextInputRenderer,
