@@ -25,8 +25,47 @@ up word by word. After the last word the circles keep tracing it, or, with
 The look: a dark field with a dot grid, the original line faintly dashed
 underneath, the circles in cyan where they turn counter-clockwise and violet
 where they turn clockwise, and a glowing pen tip. A line at the top says which
-word is being written, how many of its circles are drawn, and how much of the
-shape those circles keep.
+word is being written, how many of its circles are drawn, their energy and
+the shape error.
+
+### Energy
+
+Energy is how much of the original line the drawn circles keep: the share of
+all circles' squared radii that the drawn ones carry. By Parseval's theorem
+that is exactly how close the circles come to the original — 100% when every
+circle is drawn, less as the small ones are left out and the corners round
+off. The largest circles carry most of it: a handwritten word is past 99%
+with a couple of dozen of its circles, and the remaining fraction of a
+percent is what its detail is made of. So the percentage is shown with as
+many decimals as it takes not to round up.
+
+### Shape error
+
+Because energy crowds up against 100%, the shape error says the same thing in
+a way that follows what the eye sees: how far the circles' curve is from the
+original, as the RMS distance between the two relative to the original's RMS
+distance from its centre. The circles left out carry exactly the squared
+error, so it is √(1 − energy). For a handwritten "ready":
+
+| Circles | Energy | Shape error |
+|---|---|---|
+| 1 | 59.0% | 64.0% |
+| 12 | 97.3% | 16.3% |
+| 30 | 99.82% | 4.2% |
+| 76 | 99.990% | 1.0% |
+| all 179 | 100% | 0% |
+
+The service keeps both figures in its state as `reconstruction`, for a
+facade to show; they are not saved with the board:
+
+```json
+{ "word": "ready", "piece": 0, "words": 3, "circles": 76, "of": 179,
+  "energy": 0.9999, "percent": "99.990%",
+  "shapeError": 0.0099, "shapeErrorPercent": "1.0%" }
+```
+
+It changes when a new word starts, when the circle count changes, and when new
+input arrives.
 
 The pen lifts where the line says it does — over the bridges between the
 letters of an outlined word — unless `penLift` is off, which shows the whole
@@ -89,7 +128,11 @@ around it configure the service:
 { "type": "button", "label": "Play / Pause",
   "action": { "serviceUuid": "epicycles", "configure": { "playing": "toggle" } } },
 { "type": "knob", "label": "Circles", "min": 1, "max": 400, "defaultValue": 120,
-  "action": { "serviceUuid": "epicycles", "configure": { "circles": "{{value}}" } } }
+  "action": { "serviceUuid": "epicycles", "configure": { "circles": "{{value}}" } } },
+{ "type": "text", "label": "Energy",
+  "source": { "serviceUuid": "epicycles", "path": "reconstruction.percent" } },
+{ "type": "text", "label": "Shape error",
+  "source": { "serviceUuid": "epicycles", "path": "reconstruction.shapeErrorPercent" } }
 ```
 
 The widget draws a service in the browser showing the facade, so it belongs

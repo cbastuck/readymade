@@ -61,7 +61,7 @@
       {
         "type": "process",
         "serviceUuid": "text-path",
-        "payload": "ready to draw"
+        "payload": "ready"
       }
     ],
     "panels": [
@@ -176,6 +176,30 @@
                       "speed": "{{value}}"
                     }
                   }
+                },
+                {
+                  "direction": "column",
+                  "gap": 6,
+                  "items": [
+                    {
+                      "type": "text",
+                      "label": "Energy",
+                      "source": {
+                        "serviceUuid": "epicycles",
+                        "path": "reconstruction.percent"
+                      },
+                      "placeholder": "—"
+                    },
+                    {
+                      "type": "text",
+                      "label": "Shape error",
+                      "source": {
+                        "serviceUuid": "epicycles",
+                        "path": "reconstruction.shapeErrorPercent"
+                      },
+                      "placeholder": "—"
+                    }
+                  ]
                 },
                 {
                   "direction": "column",

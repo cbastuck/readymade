@@ -211,6 +211,55 @@ export function energyRatio(terms: Term[], energy: number, count: number): numbe
   return Math.min(1, captured / energy);
 }
 
+/**
+ * The energy share as a percentage, with as many decimals as it takes not to
+ * round up: a few dozen circles already carry 99.9 % of a word, and the rest
+ * is what the detail is made of, so "100 %" is kept for all of them.
+ */
+export function formatEnergy(ratio: number): string {
+  if (ratio >= 1 - 1e-12) {
+    return "100%";
+  }
+  const decimals = Math.min(3, Math.max(1, Math.ceil(-Math.log10(1 - ratio)) - 1));
+  const scale = 10 ** decimals;
+  return `${(Math.floor(ratio * 100 * scale) / scale).toFixed(decimals)}%`;
+}
+
+/**
+ * How far the drawn circles' curve is from the original, relative to the
+ * shape's size: the RMS distance between the two over the RMS distance of the
+ * original from its centre. The circles left out carry exactly the squared
+ * error (Parseval), so this is √(1 − energy share) — and unlike the energy it
+ * still moves while the drawing visibly improves: a word at 99.8 % energy is
+ * still 4 % off.
+ */
+export function shapeError(energyShare: number): number {
+  return Math.sqrt(Math.max(0, 1 - energyShare));
+}
+
+export function formatShapeError(error: number): string {
+  if (error < 1e-6) {
+    return "0%";
+  }
+  const percent = error * 100;
+  return `${percent.toFixed(percent < 0.1 ? 2 : 1)}%`;
+}
+
+/** How many circles to draw for a piece: the setting, else what the piece asks. */
+export function circlesFor(
+  piece: Pick<SeriesPiece, "terms" | "circles">,
+  setting: number,
+): number {
+  const max = piece.terms.length;
+  if (setting > 0) {
+    return Math.min(setting, max);
+  }
+  if (piece.circles && piece.circles > 0) {
+    return Math.min(piece.circles, max);
+  }
+  return Math.min(Math.max(100, Math.round(max * 0.42)), max);
+}
+
 export function boundsOf(lines: Point[][]): Bounds | null {
   let minX = Infinity;
   let minY = Infinity;

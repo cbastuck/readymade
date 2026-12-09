@@ -19,8 +19,16 @@
 import { AppInstance, ServiceClass } from "hkp-frontend/src/types";
 import ServiceBase from "./ServiceBase";
 import EpicyclesUI from "./EpicyclesUI";
-import { lapOutcome } from "./epicycles/clock";
-import type { SeriesPiece, SeriesSet } from "./epicycles/fourier";
+import { lapOutcome, positionAt } from "./epicycles/clock";
+import {
+  SeriesPiece,
+  SeriesSet,
+  circlesFor,
+  energyRatio,
+  formatEnergy,
+  formatShapeError,
+  shapeError,
+} from "./epicycles/fourier";
 
 const serviceId = "hookup.to/service/epicycles";
 const serviceName = "Epicycles";
@@ -41,6 +49,32 @@ export type EpicyclesState = {
   penLift: boolean;
   // Starts over after the last piece instead of tracing it on.
   loop: boolean;
+  // How well the word being drawn is reconstructed. Kept current for a facade
+  // to show, never saved with the board.
+  reconstruction: Reconstruction | null;
+};
+
+/**
+ * The word being drawn and how much of it its circles keep. `energy` is the
+ * share of the squared circle radii the drawn circles carry — by Parseval,
+ * how close they come to the original line: 1 when every circle is drawn.
+ */
+export type Reconstruction = {
+  word: string;
+  // 0-based, of `words`.
+  piece: number;
+  words: number;
+  circles: number;
+  // All the circles the word has.
+  of: number;
+  energy: number;
+  // `energy` as text, e.g. "99.92%"; see formatEnergy.
+  percent: string;
+  // How far the drawing is from the original, relative to its size: 0 when
+  // every circle is drawn. See shapeError.
+  shapeError: number;
+  // `shapeError` as text, e.g. "1.0%".
+  shapeErrorPercent: string;
 };
 
 /** What a view needs to draw one frame. */
@@ -56,7 +90,7 @@ export type EpicyclesFrame = {
 type Flag = "playing" | "showOriginal" | "showEpicycles" | "penLift" | "loop";
 
 // Every on/off setting also takes "toggle", so one facade button can flip it.
-type Configure = Partial<Omit<EpicyclesState, Flag>> & {
+type Configure = Partial<Omit<EpicyclesState, Flag | "reconstruction">> & {
   [K in Flag]?: boolean | "toggle";
 } & {
   restart?: boolean;
@@ -126,8 +160,56 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
       showEpicycles: true,
       penLift: true,
       loop: false,
+      reconstruction: null,
     });
     this.anchorTime = this.now();
+  }
+
+  // What a board keeps: the settings, not how the current drawing is going.
+  getConfiguration = async () => {
+    const { reconstruction: _reconstruction, ...settings } = this.state;
+    return { ...settings, bypass: this.bypass };
+  };
+
+  /**
+   * Works out which word is being drawn and how well, and says so when that
+   * has changed — on new input, a new circle count, and each finished lap.
+   */
+  private updateReconstruction() {
+    const series = this.series;
+    let next: Reconstruction | null = null;
+    if (series && series.pieces.length > 0) {
+      const count = series.pieces.length;
+      const { piece } = positionAt(this.phase(), count, this.state.loop);
+      const current = series.pieces[piece];
+      const circles = circlesFor(current, this.state.circles);
+      const energy = energyRatio(current.terms, current.energy, circles);
+      next = {
+        word: current.label ?? "",
+        piece,
+        words: count,
+        circles,
+        of: current.terms.length,
+        energy,
+        percent: formatEnergy(energy),
+        shapeError: shapeError(energy),
+        shapeErrorPercent: formatShapeError(shapeError(energy)),
+      };
+    }
+    const prev = this.state.reconstruction;
+    if (
+      prev === next ||
+      (prev &&
+        next &&
+        prev.piece === next.piece &&
+        prev.circles === next.circles &&
+        prev.word === next.word &&
+        prev.of === next.of)
+    ) {
+      return;
+    }
+    this.state.reconstruction = next;
+    this.app.notify(this, { reconstruction: next });
   }
 
   private rate() {
@@ -218,6 +300,7 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
     if (Object.keys(changed).length > 0) {
       this.app.notify(this, changed);
     }
+    this.updateReconstruction();
     this.scheduleLap();
   }
 
@@ -236,6 +319,8 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
       playing: true,
       pieces: series.pieces.map((p) => p.label ?? ""),
     });
+    this.state.reconstruction = null;
+    this.updateReconstruction();
     this.scheduleLap();
     // What follows hears from this service as laps complete, not now.
     return null;
@@ -284,6 +369,7 @@ export class Epicycles extends ServiceBase<EpicyclesState> {
         });
       }
     }
+    this.updateReconstruction();
     this.scheduleLap();
   }
 

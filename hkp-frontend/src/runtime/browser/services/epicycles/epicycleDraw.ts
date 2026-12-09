@@ -12,23 +12,20 @@
 
 import type { EpicyclesFrame } from "../Epicycles";
 import { positionAt } from "./clock";
-import { Point, SeriesPiece, energyRatio, evaluateSeries } from "./fourier";
+import {
+  Point,
+  SeriesPiece,
+  circlesFor,
+  energyRatio,
+  evaluateSeries,
+  formatEnergy,
+  formatShapeError,
+  shapeError,
+} from "./fourier";
 
 const TWO_PI = Math.PI * 2;
 // Points per lap of each reconstructed curve.
 const CURVE_RESOLUTION = 720;
-
-/** How many circles to draw for a piece: the setting, else what the piece asks. */
-export function circlesFor(piece: SeriesPiece, setting: number): number {
-  const max = piece.terms.length;
-  if (setting > 0) {
-    return Math.min(setting, max);
-  }
-  if (piece.circles && piece.circles > 0) {
-    return Math.min(piece.circles, max);
-  }
-  return Math.min(Math.max(100, Math.round(max * 0.42)), max);
-}
 
 /**
  * Pen state along the reconstructed curve. A point is inked only when the
@@ -414,7 +411,8 @@ function drawStatus(
     count > 1 ? `${index + 1} / ${count}` : null,
     piece.label ? `“${piece.label}”` : null,
     `${cached.circles} / ${piece.terms.length} circles`,
-    `${(cached.energy * 100).toFixed(1)}% energy`,
+    `${formatEnergy(cached.energy)} energy`,
+    `${formatShapeError(shapeError(cached.energy))} shape error`,
   ].filter(Boolean);
   ctx.save();
   ctx.font = `12px ${FONT}`;

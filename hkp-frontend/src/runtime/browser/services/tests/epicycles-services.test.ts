@@ -11,8 +11,12 @@ import {
   Point,
   complexDFT,
   evaluateSeries,
+  circlesFor,
   energyRatio,
+  formatEnergy,
+  formatShapeError,
   resampleClosed,
+  shapeError,
 } from "../epicycles/fourier";
 import { lapOutcome, positionAt } from "../epicycles/clock";
 import {
@@ -22,7 +26,7 @@ import {
   outlineWord,
   traceOutlines,
 } from "../epicycles/textPath";
-import { circlesFor, curveMask } from "../epicycles/epicycleDraw";
+import { curveMask } from "../epicycles/epicycleDraw";
 
 const TWO_PI = Math.PI * 2;
 
@@ -60,6 +64,34 @@ describe("fourier", () => {
     for (let i = 1; i < terms.length; i++) {
       expect(terms[i - 1].amp).toBeGreaterThanOrEqual(terms[i].amp);
     }
+  });
+
+  it("shows energy with the decimals it needs, never rounding up to 100%", () => {
+    expect(formatEnergy(0.5908)).toBe("59.0%");
+    expect(formatEnergy(0.99206)).toBe("99.20%");
+    expect(formatEnergy(0.99998)).toBe("99.998%");
+    expect(formatEnergy(0.9999999)).toBe("99.999%");
+    expect(formatEnergy(1)).toBe("100%");
+  });
+
+  it("measures the shape error as the RMS distance relative to the shape's size", () => {
+    // Every circle but one: the error is that circle's share of the spread.
+    const pts = square(40);
+    const { dc, terms, energy } = complexDFT(pts);
+    const kept = 10;
+    let squared = 0;
+    for (let n = 0; n < pts.length; n++) {
+      const [x, y] = evaluateSeries(dc, terms, (n / pts.length) * TWO_PI, kept);
+      squared += (x - pts[n][0]) ** 2 + (y - pts[n][1]) ** 2;
+    }
+    const rmsError = Math.sqrt(squared / pts.length);
+    const rmsSpread = Math.sqrt(energy);
+    expect(shapeError(energyRatio(terms, energy, kept))).toBeCloseTo(rmsError / rmsSpread, 9);
+
+    expect(formatShapeError(0.6398)).toBe("64.0%");
+    expect(formatShapeError(0.0099)).toBe("1.0%");
+    expect(formatShapeError(0.00046)).toBe("0.05%");
+    expect(formatShapeError(0)).toBe("0%");
   });
 
   it("resamples evenly and carries the pen state of each segment", () => {
@@ -354,6 +386,34 @@ describe("Epicycles service", () => {
     expect(frame.series?.pieces).toHaveLength(1);
     expect(frame.state.circles).toBe(50);
     expect(frame.version).toBeGreaterThan(before);
+  });
+
+  it("says which word is drawn and how much of it its circles keep", async () => {
+    const { svc, app } = create({ circles: 12 });
+    svc.process(words("one", "two"));
+    const first = svc.state.reconstruction!;
+    expect(first).toMatchObject({ word: "one", piece: 0, words: 2, circles: 12 });
+    expect(first.energy).toBeGreaterThan(0.5);
+    expect(first.energy).toBeLessThan(1);
+    expect(first.percent).toBe(formatEnergy(first.energy));
+    expect(first.shapeError).toBeCloseTo(Math.sqrt(1 - first.energy), 12);
+    expect(first.shapeErrorPercent).toBe(formatShapeError(first.shapeError));
+    expect(app.notify).toHaveBeenCalledWith(svc, { reconstruction: first });
+
+    svc.configure({ circles: 1000 });
+    expect(svc.state.reconstruction).toMatchObject({
+      word: "one",
+      energy: 1,
+      percent: "100%",
+      shapeErrorPercent: "0%",
+    });
+
+    advance(lap + 5);
+    expect(svc.state.reconstruction).toMatchObject({ word: "two", piece: 1 });
+
+    const saved = await svc.getConfiguration();
+    expect(saved).not.toHaveProperty("reconstruction");
+    expect(saved).toMatchObject({ circles: 1000, bypass: false });
   });
 
   it("ignores what is not a Fourier series", () => {
