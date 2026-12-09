@@ -55,7 +55,7 @@ An hkp-python kept under the name `python`, with the music extra:
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-music uv sync --locked --python 3.11 --extra music
-UV_PROJECT_ENVIRONMENT=.venv-music uv run --locked --python 3.11 --extra music python -m hkp
+HOST=127.0.0.1 UV_PROJECT_ENVIRONMENT=.venv-music uv run --locked --python 3.11 --extra music python -m hkp
 ```
 
 The first run downloads the models — Beat This! (~80 MB) and Demucs
