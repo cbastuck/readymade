@@ -1,0 +1,85 @@
+{
+  "boardName": "Fourier Series Demo",
+  "description": "Any closed line becomes rotating circles. The Source holds the ten corners of a star; Fourier Series resamples them to 200 evenly spaced points and finds the circles that retrace them, and Epicycles draws them. Lower the circle count in Epicycles to watch the corners round off.",
+  "runtimes": [
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "ui": [
+      {
+        "uuid": "source",
+        "serviceId": "hookup.to/service/injector",
+        "serviceName": "Star",
+        "state": {
+          "recentInjection": [
+            {
+              "x": 0.0,
+              "y": -1.0
+            },
+            {
+              "x": 0.2469,
+              "y": -0.3398
+            },
+            {
+              "x": 0.9511,
+              "y": -0.309
+            },
+            {
+              "x": 0.3994,
+              "y": 0.1298
+            },
+            {
+              "x": 0.5878,
+              "y": 0.809
+            },
+            {
+              "x": 0.0,
+              "y": 0.42
+            },
+            {
+              "x": -0.5878,
+              "y": 0.809
+            },
+            {
+              "x": -0.3994,
+              "y": 0.1298
+            },
+            {
+              "x": -0.9511,
+              "y": -0.309
+            },
+            {
+              "x": -0.2469,
+              "y": -0.3398
+            }
+          ],
+          "plainText": false
+        }
+      },
+      {
+        "uuid": "fourier",
+        "serviceId": "hookup.to/service/fourier-series",
+        "serviceName": "Fourier Series",
+        "state": {
+          "samples": 200
+        }
+      },
+      {
+        "uuid": "epicycles",
+        "serviceId": "hookup.to/service/epicycles",
+        "serviceName": "Epicycles",
+        "state": {
+          "circles": 24,
+          "cycleSeconds": 8
+        }
+      }
+    ]
+  }
+}

@@ -473,6 +473,20 @@ export type XYPadWidget = {
   height?: number;
 };
 
+// An Epicycles service drawing: rotating circles writing out what a Fourier
+// Series made of a path, a word at a time. A service's own surface embedded in a
+// panel, like `canvas` — the frames are drawn here from the service's clock, not
+// sent through the pipeline — so it needs the service in the browser showing
+// the facade.
+export type EpicyclesWidget = {
+  type: "epicycles";
+  serviceUuid: string;
+  // Pixels, or a CSS length. Defaults to the full width of the slot.
+  width?: number | string;
+  // Defaults to 420.
+  height?: number | string;
+};
+
 export type LineChartWidget = {
   type: "line-chart";
   source: FacadeWidgetSource;
@@ -852,6 +866,7 @@ export type FacadeWidget =
   | CameraWidget
   | DetectWidget
   | XYPadWidget
+  | EpicyclesWidget
   | DataTableWidget
   | RepeatWidget
   | AudioPlayerWidget

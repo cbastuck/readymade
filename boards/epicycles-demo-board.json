@@ -1,0 +1,265 @@
+{
+  "boardName": "Epicycles",
+  "description": "Type a word or a sentence and watch circles write it. Text Path turns each word into one closed line, Fourier Series turns each line into rotating circles, and Epicycles lets the circles write the words out, one lap per word, leaving each finished word on the page.\n\nHandwriting writes every word as one connected stroke. The font styles trace the letters' outlines instead and lift the pen between them. Fewer circles make the words smoother and vaguer; more bring the detail back.\n\nEvery finished word is also passed down the pipeline as a lap event — the Laps monitor shows them — so whatever comes next can react to the writing.",
+  "runtimes": [
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "ui": [
+      {
+        "uuid": "text-path",
+        "serviceId": "hookup.to/service/text-path",
+        "serviceName": "Text Path",
+        "state": {
+          "mode": "handwriting",
+          "font": "serif",
+          "words": true,
+          "wrap": 16,
+          "flourish": true
+        }
+      },
+      {
+        "uuid": "fourier",
+        "serviceId": "hookup.to/service/fourier-series",
+        "serviceName": "Fourier Series",
+        "state": {
+          "samples": 0
+        }
+      },
+      {
+        "uuid": "epicycles",
+        "serviceId": "hookup.to/service/epicycles",
+        "serviceName": "Epicycles",
+        "state": {
+          "playing": true,
+          "speed": 1,
+          "cycleSeconds": 11,
+          "circles": 0,
+          "showOriginal": true,
+          "showEpicycles": true,
+          "penLift": true,
+          "loop": false
+        }
+      },
+      {
+        "uuid": "laps",
+        "serviceId": "hookup.to/service/monitor",
+        "serviceName": "Laps"
+      }
+    ]
+  },
+  "facade": {
+    "layout": "single",
+    "init": [
+      {
+        "type": "process",
+        "serviceUuid": "text-path",
+        "payload": "ready to draw"
+      }
+    ],
+    "panels": [
+      {
+        "id": "draw",
+        "title": "Epicycles",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
+            {
+              "type": "text-input",
+              "label": "Write",
+              "placeholder": "a word or a sentence",
+              "defaultValue": "ready to draw",
+              "submitLabel": "Draw",
+              "actions": [
+                {
+                  "type": "process",
+                  "serviceUuid": "text-path",
+                  "payload": "$$input"
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 8,
+              "align": "center",
+              "items": [
+                {
+                  "type": "button",
+                  "label": "Handwriting",
+                  "action": {
+                    "serviceUuid": "text-path",
+                    "configure": {
+                      "mode": "handwriting"
+                    }
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Serif",
+                  "action": {
+                    "serviceUuid": "text-path",
+                    "configure": {
+                      "mode": "outline",
+                      "font": "serif"
+                    }
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Sans",
+                  "action": {
+                    "serviceUuid": "text-path",
+                    "configure": {
+                      "mode": "outline",
+                      "font": "sans"
+                    }
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Script",
+                  "action": {
+                    "serviceUuid": "text-path",
+                    "configure": {
+                      "mode": "outline",
+                      "font": "script"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "epicycles",
+              "serviceUuid": "epicycles",
+              "height": 460
+            },
+            {
+              "direction": "row",
+              "gap": 16,
+              "align": "center",
+              "items": [
+                {
+                  "type": "knob",
+                  "id": "circles",
+                  "label": "Circles",
+                  "min": 0,
+                  "max": 400,
+                  "defaultValue": 0,
+                  "action": {
+                    "serviceUuid": "epicycles",
+                    "configure": {
+                      "circles": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "type": "knob",
+                  "id": "speed",
+                  "label": "Speed",
+                  "min": 0.2,
+                  "max": 3,
+                  "defaultValue": 1,
+                  "unit": "×",
+                  "action": {
+                    "serviceUuid": "epicycles",
+                    "configure": {
+                      "speed": "{{value}}"
+                    }
+                  }
+                },
+                {
+                  "direction": "column",
+                  "gap": 8,
+                  "items": [
+                    {
+                      "direction": "row",
+                      "gap": 8,
+                      "items": [
+                        {
+                          "type": "button",
+                          "label": "Play / Pause",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "playing": "toggle"
+                            }
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "label": "Restart",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "restart": true
+                            }
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "label": "Loop",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "loop": "toggle"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "direction": "row",
+                      "gap": 8,
+                      "items": [
+                        {
+                          "type": "button",
+                          "label": "Original",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "showOriginal": "toggle"
+                            }
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "label": "Circles",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "showEpicycles": "toggle"
+                            }
+                          }
+                        },
+                        {
+                          "type": "button",
+                          "label": "Pen lift",
+                          "action": {
+                            "serviceUuid": "epicycles",
+                            "configure": {
+                              "penLift": "toggle"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

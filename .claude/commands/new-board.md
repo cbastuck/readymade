@@ -755,6 +755,17 @@ the board understands it:
 { "type": "xy-pad", "serviceUuid": "xy-pad-svc", "width": 400 }
 ```
 
+**epicycles** — an Epicycles service drawing: rotating circles writing out each word a Fourier
+Series made of a path, finished words staying on the page. The frames are drawn here from the
+service's clock, not sent through the pipeline. Steer it with buttons and knobs that configure the
+service (`playing`, `restart`, `circles`, `speed`; on/off settings also take `"toggle"`):
+
+```json
+{ "type": "epicycles", "serviceUuid": "epicycles-svc", "height": 460 }
+```
+
+`width` defaults to the full slot, `height` to 420.
+
 **qr-code** — shows a QR code from a service notification:
 
 ```json

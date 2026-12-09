@@ -1091,6 +1091,42 @@
             },
             "type": {
               "type": "string",
+              "const": "epicycles"
+            },
+            "serviceUuid": {
+              "type": "string"
+            },
+            "width": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "height": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "required": [
+            "serviceUuid",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visibleTo": {
+              "type": "string",
+              "const": "owner"
+            },
+            "grow": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
               "const": "data-table"
             },
             "source": {

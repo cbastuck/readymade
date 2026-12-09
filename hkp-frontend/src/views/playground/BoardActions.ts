@@ -99,6 +99,7 @@ export function remapFacadeUuids(
           serviceUuid: remap(widget.serviceUuid),
         };
       case "xy-pad":
+      case "epicycles":
         return {
           ...widget,
           serviceUuid: remap(widget.serviceUuid),

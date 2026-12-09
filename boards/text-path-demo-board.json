@@ -1,0 +1,44 @@
+{
+  "boardName": "Text Path Demo",
+  "description": "Text Path writes text as closed lines, one per word. Edit the text in the Source and inject it; the Monitor shows the paths — each word's points, which of them are pen-up, and the outline it was made from. Switch Text Path to Outline to trace a font instead of handwriting.",
+  "runtimes": [
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "ui": [
+      {
+        "uuid": "source",
+        "serviceId": "hookup.to/service/injector",
+        "serviceName": "Source",
+        "state": {
+          "recentInjection": "hello world",
+          "plainText": true
+        }
+      },
+      {
+        "uuid": "text-path",
+        "serviceId": "hookup.to/service/text-path",
+        "serviceName": "Text Path",
+        "state": {
+          "mode": "handwriting",
+          "font": "serif",
+          "words": true,
+          "wrap": 16,
+          "flourish": true
+        }
+      },
+      {
+        "uuid": "monitor",
+        "serviceId": "hookup.to/service/monitor",
+        "serviceName": "Paths"
+      }
+    ]
+  }
+}

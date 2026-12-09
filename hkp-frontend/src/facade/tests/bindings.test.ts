@@ -168,6 +168,10 @@ const cases: Record<
     widget: { serviceUuid: "seen" },
     bindings: [{ role: "shows", service: "seen", surface: true }],
   },
+  epicycles: {
+    widget: { serviceUuid: "circles" },
+    bindings: [{ role: "shows", service: "circles", surface: true }],
+  },
   "xy-pad": {
     widget: { serviceUuid: "pad" },
     bindings: [

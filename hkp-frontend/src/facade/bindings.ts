@@ -21,7 +21,7 @@ import {
  * (`progressServiceUuid`, `thresholdKnobServiceUuid`) and a `{ "$state": … }`
  * read are spelled the same way wherever they occur, so a widget added later is
  * covered without this being edited. The one exception is a widget that embeds
- * a service's own surface (`canvas`, `camera`, `detect`, `xy-pad`): it names a
+ * a service's own surface (`canvas`, `camera`, `detect`, `xy-pad`, `epicycles`): it names a
  * bare `serviceUuid`, and whether that surface sends or shows is a fact about
  * the widget, kept in `EMBEDDED_SURFACES`.
  *
@@ -70,8 +70,8 @@ type SurfaceBindings = (service: string) => Binding[];
  * How each widget's bindings are found. Nearly every widget is read by the
  * shape of its properties. The others embed a service's surface in the panel
  * under a bare `serviceUuid`, and say here what that surface does: a camera
- * captures frames that go down the pipeline; a canvas and a detect show what
- * their service drew or saw; an XY pad shows its service's surface and
+ * captures frames that go down the pipeline; a canvas, a detect and an
+ * epicycles show what their service drew or saw; an XY pad shows its service's surface and
  * configures it with the position.
  *
  * Exhaustive over the widget types so that a new widget has to say which it
@@ -99,6 +99,7 @@ const DISCOVERY: Record<FacadeWidget["type"], "by-shape" | SurfaceBindings> = {
   swimlane: "by-shape",
   canvas: (service) => [{ role: "shows", service, surface: true }],
   detect: (service) => [{ role: "shows", service, surface: true }],
+  epicycles: (service) => [{ role: "shows", service, surface: true }],
   camera: (service) => [{ role: "sends", service, verb: "surface" }],
   "xy-pad": (service) => [
     { role: "sends", service, verb: "configure", keys: ["position", "eventType"] },

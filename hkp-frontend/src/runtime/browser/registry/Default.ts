@@ -16,6 +16,11 @@ import DownloadDescriptor from "../services/Download";
 import FileSourceDescriptor from "../services/FileSource";
 import InjectorDescriptor from "../services/Injector";
 
+// Drawing
+import TextPathDescriptor from "../services/TextPath";
+import FourierSeriesDescriptor from "../services/FourierSeries";
+import EpicyclesDescriptor from "../services/Epicycles";
+
 // Data analysis
 import MapDescriptor from "../services/Map";
 import FilterDescriptor from "../services/Filter";
@@ -232,6 +237,11 @@ export const defaultRegistry: Array<ServiceModule> = [
 
   // Content
   AssetDescriptor,
+
+  // Drawing
+  TextPathDescriptor,
+  FourierSeriesDescriptor,
+  EpicyclesDescriptor,
 ];
 
 export const defaultBundles = [];

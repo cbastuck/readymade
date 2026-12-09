@@ -335,6 +335,7 @@ or a widget leaf with a `"type"` field. Widgets reference services by `serviceUu
 | `calendar`         | A day as a calendar: hours down the side, one column per bookable thing     |
 | `swimlane`         | One ordered card lane; compose several with a shared drag group             |
 | `xy-pad`           | Embeds an XY Pad service                                                   |
+| `epicycles`        | Rotating circles writing out an Epicycles service's words, one at a time  |
 | `qr-code`          | Displays a QR code from a service notification                             |
 | `message-list`     | Scrolling message thread with optional inline composer                     |
 | `status-indicator` | Coloured dot driven by a service notification                              |

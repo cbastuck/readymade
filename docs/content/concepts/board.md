@@ -292,7 +292,7 @@ the widgets themselves, so any facade has them:
 | `source`, `progressServiceUuid`, `thresholdKnobServiceUuid` | Updated by |
 | `{ "$state": "key" }` in `value`, `items` or `summary` | Updated by |
 | `serviceUuid` of a `camera` | Acts on (captures into it) |
-| `serviceUuid` of a `canvas` or `detect` | Updated by (shows its surface) |
+| `serviceUuid` of a `canvas`, `detect` or `epicycles` | Updated by (shows its surface) |
 | `serviceUuid` of an `xy-pad` | both: shows its surface, configures `position` and `eventType` |
 
 A uuid inside a payload is a value being sent, not a connection. A repeat's

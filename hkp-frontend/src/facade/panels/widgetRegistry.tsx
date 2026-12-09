@@ -13,6 +13,7 @@ import { CanvasRenderer } from "./renderers/CanvasRenderer";
 import { CameraRenderer } from "./renderers/CameraRenderer";
 import { DetectRenderer } from "./renderers/DetectRenderer";
 import { XYPadRenderer } from "./renderers/XYPadRenderer";
+import { EpicyclesRenderer } from "./renderers/EpicyclesRenderer";
 import { DataTableRenderer } from "./renderers/DataTableRenderer";
 import { BipolarMeterRenderer } from "./renderers/BipolarMeterRenderer";
 import { LineChartRenderer } from "./renderers/LineChartRenderer";
@@ -50,6 +51,7 @@ export const widgetRegistry: Record<
   camera: CameraRenderer,
   detect: DetectRenderer,
   "xy-pad": XYPadRenderer,
+  epicycles: EpicyclesRenderer,
   "data-table": DataTableRenderer,
   "bipolar-meter": BipolarMeterRenderer,
   "line-chart": LineChartRenderer,
