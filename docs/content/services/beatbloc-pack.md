@@ -16,8 +16,8 @@ the desktop and iOS.
 ## What it does
 
 Takes a job that [Audio Analyze](./audio-analyze.md) read and
-[Stem Separate](./stem-separate.md) split, and packs it in BeatBloc's v2 format:
-a ZIP of `piece.json` and `sounds/*.wav`.
+[Stem Separate](./stem-separate.md) split, and packs it in BeatBloc's format, version 4:
+a ZIP of `piece.json` and its sounds as FLAC.
 
 The piece follows the job's sections. The root box plays one box per section in
 order, and each section box has a lane per part holding that part for that
@@ -61,7 +61,7 @@ second.
 | `loopMode` | `"auto" \| "intro" \| "region" \| "off"` | `"auto"` | `intro` plays what comes before the loop once, then loops; `region` loops from the start of the region; `off` keeps the markers and plays once. `auto` is `intro` when the loop does not start at bar 0 |
 | `loopStartBar` | `number` | `-1` | First bar of the loop (0-based); `-1` is the suggested one |
 | `loopEndBar` | `number` | `-1` | Bar after the loop; `-1` is the suggested one |
-| `sampleFormat` | `"float32" \| "pcm16"` | `"float32"` | 32-bit float WAV as BeatBloc writes it, or 16-bit PCM at half the size |
+| `sampleFormat` | `"flac" \| "float32" \| "pcm16"` | `"flac"` | 24-bit FLAC as BeatBloc writes it; or every sound as WAV, 32-bit float or 16-bit PCM |
 | `silenceDb` | `number` | `-55` | A clip quieter than this is left out |
 
 ---
@@ -85,12 +85,16 @@ Notifications carry `status` and, when done, `pieceName`, `bpm`, `bars`,
 What it writes passes BeatBloc's own check:
 
 ```bash
-node graph/scripts/beatbloc.mjs validate --strict piece.beatbloc   # in BeatBloc's repository
+node beatblocs-web/scripts/beatbloc.mjs validate --strict piece.beatbloc   # in BeatBloc's repository
 ```
 
 Each section box is used once in the piece, lanes are named, sound files are
-`sounds/<id>.wav`, and the ZIP is stored uncompressed (WAV does not compress) with
-fixed timestamps, so the same job packs to the same bytes.
+`sounds/<id>.flac`, and the ZIP is stored uncompressed (FLAC is compressed
+already) with fixed timestamps, so the same job packs to the same bytes.
 
-Stems at 32-bit float are large: four stems of a 40-second recording come to
-about 45 MB. `sampleFormat: "pcm16"` halves that.
+Sounds are written the way BeatBloc writes them: 24-bit FLAC, except a sound
+that goes past full scale, which would clip as integer samples, or is shorter
+than 16 frames. Those stay 32-bit float WAV. Four stems of a 40-second recording
+come to about 20 MB as FLAC and about 45 MB as float WAV. FLAC needs
+`soundfile`, which the `music` extra installs; without it the piece is written
+as float WAV and says so in its warnings.

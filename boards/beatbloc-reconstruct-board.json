@@ -163,7 +163,7 @@
                 "loopMode": "auto",
                 "loopStartBar": -1,
                 "loopEndBar": -1,
-                "sampleFormat": "float32"
+                "sampleFormat": "flac"
               }
             }
           ]
