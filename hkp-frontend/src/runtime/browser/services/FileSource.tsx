@@ -2,24 +2,37 @@ import React, { useState } from "react";
 
 import ServiceUI from "hkp-frontend/src/ui-components/service/ServiceUI";
 import InputField from "hkp-frontend/src/components/shared/InputField";
+import SelectorField from "hkp-frontend/src/components/shared/SelectorField";
 import { AppInstance, ServiceClass } from "hkp-frontend/src/types";
 import ServiceBase from "./ServiceBase";
 
 const serviceId = "hookup.to/service/file-source";
 const serviceName = "File Source";
 
+type ReadAs = "text" | "bytes";
+
 type State = {
-  /** Characters per chunk; 0 sends a file whole. */
+  /** Characters per chunk; 0 sends a file whole. Text only. */
   chunkSize: number;
+  /**
+   * How a file is read: as text, or as its bytes (a Uint8Array, what a runtime
+   * sends on as binary data) — a recording, an image, a zip. Bytes are always
+   * sent whole.
+   */
+  readAs: ReadAs;
 };
 
 function FileSourceUI(props: any): JSX.Element {
   const { service } = props;
   const [chunkSize, setChunkSize] = useState(0);
+  const [readAs, setReadAs] = useState<ReadAs>("text");
 
   const read = (state: any) => {
     if (typeof state?.chunkSize === "number") {
       setChunkSize(state.chunkSize);
+    }
+    if (state?.readAs === "text" || state?.readAs === "bytes") {
+      setReadAs(state.readAs);
     }
   };
 
@@ -38,14 +51,22 @@ function FileSourceUI(props: any): JSX.Element {
           }
           multiple
         />
-        {/* Empty or 0 sends each file whole. */}
-        <InputField
-          label="Chunk size"
-          value={chunkSize > 0 ? `${chunkSize}` : ""}
-          onChange={(value) =>
-            service.configure({ chunkSize: Number(value) || 0 })
-          }
+        <SelectorField
+          label="Read as"
+          value={readAs}
+          options={{ text: "Text", bytes: "Bytes" }}
+          onChange={({ value }) => service.configure({ readAs: value })}
         />
+        {/* Empty or 0 sends each file whole. */}
+        {readAs === "text" && (
+          <InputField
+            label="Chunk size"
+            value={chunkSize > 0 ? `${chunkSize}` : ""}
+            onChange={(value) =>
+              service.configure({ chunkSize: Number(value) || 0 })
+            }
+          />
+        )}
       </div>
     </ServiceUI>
   );
@@ -86,7 +107,7 @@ class FileSource extends ServiceBase<State> {
     descriptor: ServiceClass,
     id: string,
   ) {
-    super(app, board, descriptor, id, { chunkSize: 0 });
+    super(app, board, descriptor, id, { chunkSize: 0, readAs: "text" });
   }
 
   configure(config: Partial<State>): void {
@@ -98,17 +119,31 @@ class FileSource extends ServiceBase<State> {
       this.state.chunkSize = Math.floor(config.chunkSize);
       this.app.notify(this, { chunkSize: this.state.chunkSize });
     }
+    if (
+      (config.readAs === "text" || config.readAs === "bytes") &&
+      config.readAs !== this.state.readAs
+    ) {
+      this.state.readAs = config.readAs;
+      this.app.notify(this, { readAs: this.state.readAs });
+    }
   }
 
-  async loadFile(file: File): Promise<string | ArrayBuffer | null> {
+  async loadFile(file: File): Promise<string | Uint8Array | null> {
+    const bytes = this.state.readAs === "bytes";
     return new Promise((resolve, reject) => {
       try {
         const reader = new FileReader();
         reader.addEventListener("load", (event: ProgressEvent<FileReader>) => {
-          resolve((event.target as FileReader).result);
+          const result = (event.target as FileReader).result;
+          resolve(
+            result instanceof ArrayBuffer ? new Uint8Array(result) : result,
+          );
         });
-        //reader.readAsArrayBuffer(file);
-        reader.readAsText(file);
+        if (bytes) {
+          reader.readAsArrayBuffer(file);
+        } else {
+          reader.readAsText(file);
+        }
       } catch (err) {
         reject(err);
       }
@@ -122,8 +157,8 @@ class FileSource extends ServiceBase<State> {
    * a Spread's to do.
    */
   private chunked(
-    content: string | ArrayBuffer | null,
-  ): string | string[] | ArrayBuffer | null {
+    content: string | Uint8Array | null,
+  ): string | string[] | Uint8Array | null {
     return typeof content === "string" && this.state.chunkSize > 0
       ? chunkText(content, this.state.chunkSize)
       : content;
@@ -148,7 +183,7 @@ class FileSource extends ServiceBase<State> {
     const resume =
       this.app.defer?.(this) ??
       ((result: any) => this.app.next(this, result));
-    const r: (string | string[] | ArrayBuffer | null)[] = [];
+    const r: (string | string[] | Uint8Array | null)[] = [];
     for (const file of fileList) {
       r.push(this.chunked(await this.loadFile(file)));
     }

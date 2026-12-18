@@ -34,6 +34,7 @@ import courtBookingBrowserBoard from "../../boards/court-booking-browser-demo-bo
 import sqlExplorerBoard from "../../boards/sql-explorer-board.json";
 import sqlExplorerNodeBoard from "../../boards/sql-explorer-node-board.json";
 import sqlImportBoard from "../../boards/sql-import-board.json";
+import beatblocReconstructBoard from "../../boards/beatbloc-reconstruct-board.json";
 import rssAggregatorBoard from "../../boards/rss-demo-board.json";
 import meetingPollBoard from "../../boards/meeting-poll-demo-board.json";
 import nestedRhythmBoard from "../../boards/nested-rhythm-demo-board.json";
@@ -91,6 +92,7 @@ const REGISTRY: Record<string, BoardDescriptor> = {
   "sql-explorer": sqlExplorerBoard as BoardDescriptor,
   "sql-explorer-node": sqlExplorerNodeBoard as BoardDescriptor,
   "sql-import": sqlImportBoard as BoardDescriptor,
+  "beatbloc-reconstruct": beatblocReconstructBoard as BoardDescriptor,
   "rss-aggregator": rssAggregatorBoard as BoardDescriptor,
   "meeting-poll": meetingPollBoard as BoardDescriptor,
   "nested-rhythm": nestedRhythmBoard as BoardDescriptor,

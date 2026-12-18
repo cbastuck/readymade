@@ -97,4 +97,17 @@ describe("File Source handed a file", () => {
     ]);
     expect(app.next).toHaveBeenCalledWith(svc, "CREATE TABLE t (n);");
   });
+
+  it("hands a file on as its bytes when told to read bytes", async () => {
+    const { svc, app } = create(FileSourceDescriptor, {
+      readAs: "bytes",
+      chunkSize: 2,
+    });
+    const bytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0xff]);
+    await svc.send(new File([bytes], "take.wav", { type: "audio/wav" }));
+    const sent = app.next.mock.calls[0][1];
+    expect(sent).toBeInstanceOf(Uint8Array);
+    // Whole, whatever the chunk size: chunks are for text.
+    expect(Array.from(sent)).toEqual(Array.from(bytes));
+  });
 });
