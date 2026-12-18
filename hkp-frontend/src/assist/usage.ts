@@ -202,6 +202,21 @@ export function formatPrice(dollars: number): string {
 }
 
 /**
+ * The conversation's running total, under the last message: the tokens, how
+ * many of them the model read and how many it wrote, and the requests that
+ * took. Read is nearly all of it, since every request sends the conversation
+ * so far again; the price is the panel's to add, being summed per model.
+ */
+export function describeConversationUsage(usage: AssistUsage): string {
+  const requests = `${usage.requests} request${usage.requests === 1 ? "" : "s"}`;
+  return (
+    `This conversation: ${formatTokens(tokenTotal(usage))} tokens ` +
+    `(${formatTokens(inputTotal(usage))} read · ` +
+    `${formatTokens(usage.outputTokens)} written) in ${requests}`
+  );
+}
+
+/**
  * One line for a turn or a conversation: the tokens read and written, how
  * many requests that took, and the price when there is one to give.
  */

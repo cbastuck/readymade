@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   addUsage,
+  describeConversationUsage,
   describeUsage,
   formatPrice,
   fromAnthropicUsage,
@@ -93,6 +94,24 @@ describe("assistant usage", () => {
     );
     expect(describeUsage(usage, "claude-opus-5-5")).toBe(
       "31,000 tokens · 30,000 read · 1,000 written · 2 requests · ≈ $0.14",
+    );
+  });
+
+  it("splits a conversation's total into what was read and what was written", () => {
+    const usage = addUsage(
+      fromAnthropicUsage({
+        input_tokens: 2_000,
+        output_tokens: 4_181,
+        cache_creation_input_tokens: 40_000,
+        cache_read_input_tokens: 100_500,
+      }),
+      { ...fromAnthropicUsage({}), requests: 3 },
+    );
+    expect(describeConversationUsage(usage)).toBe(
+      "This conversation: 146,681 tokens (142,500 read · 4,181 written) in 4 requests",
+    );
+    expect(describeConversationUsage({ ...noUsage, requests: 1, outputTokens: 10 })).toBe(
+      "This conversation: 10 tokens (0 read · 10 written) in 1 request",
     );
   });
 

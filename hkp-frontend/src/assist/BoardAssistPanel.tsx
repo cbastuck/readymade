@@ -9,11 +9,11 @@ import ReadymadeMark from "../components/Toolbar/assets/hkp-single-dot-h.svg?rea
 import { ASSIST_PROVIDER_LABELS, Effort } from "./settings";
 import { carriesOn, continueHint } from "./outputLimit";
 import {
+  describeConversationUsage,
   describeUsage,
   formatPrice,
   formatTokens,
   PRICES_AS_OF,
-  tokenTotal,
 } from "./usage";
 import BoardAssistPrompt from "./BoardAssistPrompt";
 import BoardAssistPromptResizer, {
@@ -486,9 +486,7 @@ export default function BoardAssistPanel({
                   : `Anthropic API list prices as of ${PRICES_AS_OF}; every request counted, documentation lookups included.`
               }
             >
-              This conversation: {formatTokens(tokenTotal(total.usage))} tokens
-              in {total.usage.requests} request
-              {total.usage.requests === 1 ? "" : "s"}
+              {describeConversationUsage(total.usage)}
               {total.price !== undefined && <> · ≈ {formatPrice(total.price)}</>}
             </p>
           )}
