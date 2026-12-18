@@ -1,0 +1,85 @@
+#pragma once
+
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <service.h>
+#include <types/types.h>
+
+#include "../plugin/audio_plugin.h"
+
+/**
+ * Service Documentation
+ * Service ID: instrument
+ * Service Name: Instrument
+ * Runtime: hkp-rt
+ * Modes: unspecified
+ * Key Config: pluginFormat, pluginId, sampleRate, blockSize, channels, transport, presetState
+ * IO: in=raw MIDI (BinaryData / JSON / MixedData) + optional transport update -> out=FloatRingBuffer
+ * Arrays: JSON array of raw MIDI bytes or {frame, bytes} event objects
+ * Binary: raw MIDI byte stream input; FloatRingBuffer float32 audio output
+ * MixedData: meta JSON (transport, blockSize/frameCount, reset) + binary raw MIDI bytes
+ *
+ * Hosts an installed local instrument plugin (Audio Units on macOS; VST3 to
+ * follow). Each process() call feeds any incoming raw MIDI messages and
+ * transport updates to the instantiated plugin, renders one audio block of
+ * `blockSize` frames (or the per-call `blockSize` / `frameCount` override),
+ * and emits the resulting float32 samples in a FloatRingBuffer (mono downmix
+ * or stereo interleaved, configured via `channels`).
+ *
+ * Calls with no MIDI input (Undefined, Null, empty JSON, or transport-only
+ * ticks) still render a full block so self-generating instruments,
+ * arpeggiators, and note release tails work cleanly.
+ */
+namespace hkp {
+
+class Instrument : public Service
+{
+public:
+  static std::string serviceId() { return "instrument"; }
+
+  explicit Instrument(const std::string& instanceId);
+  ~Instrument();
+
+  json configure(Data data) override;
+  std::string getServiceId() const override { return serviceId(); }
+  json getState() const override;
+  Data process(Data data = Undefined()) override;
+
+private:
+  void ensureScannedLocked() const;
+  bool reloadPluginLocked();
+  bool applyTransportJsonLocked(const json& t);
+  Data failLocked(const std::string& message);
+
+  mutable std::mutex m_mutex;
+
+  // Configuration
+  std::string m_pluginFormat = "au";
+  std::string m_pluginId;
+  double m_sampleRate = 44100.0;
+  int m_blockSize = 512;
+  int m_channels = 1;
+  bool m_offline = false;
+  plugin::Transport m_transport;
+  std::string m_presetStateBase64;
+  std::vector<uint8_t> m_presetBytes;
+
+  // Discovery cache (lazy-initialized on first getState / load / rescan)
+  mutable bool m_scanned = false;
+  mutable std::vector<plugin::PluginInfo> m_availablePlugins;
+
+  // Loaded plugin instance and reusable render buffers
+  plugin::AudioPluginPtr m_plugin;
+  std::vector<plugin::RawMidiEvent> m_pendingMidi;
+  std::shared_ptr<FloatRingBuffer> m_outputBuffer;
+  std::vector<float> m_left;
+  std::vector<float> m_right;
+  std::vector<float> m_interleaved;
+
+  std::string m_error;
+};
+
+} // namespace hkp

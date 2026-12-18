@@ -180,7 +180,7 @@ void HttpServerImpl::processData(Data& data)
   {
     if (session)
     {
-      session->sendDataSync(data);
+      session->sendDataSync(data, false, true);
     }
   }
 }

@@ -28,6 +28,7 @@ inline std::shared_ptr<http::response<http::string_body>> createHttpResponse(con
   res->result(http::status::ok);
   res->set(http::field::server, kUserAgent);
   res->set(http::field::content_type, "application/json");
+  res->set(http::field::access_control_allow_origin, "*");
   res->body() = data.dump();
   res->prepare_payload();
   return res;
@@ -357,7 +358,7 @@ bool Session::sendAnswerEnvelope(const Data& data)
   return true;
 }
 
-void Session::sendDataSync(Data& data, bool useEventStream)
+void Session::sendDataSync(Data& data, bool useEventStream, bool streamBinary)
 {
   if (!useEventStream && sendAnswerEnvelope(data))
   {
@@ -369,14 +370,28 @@ void Session::sendDataSync(Data& data, bool useEventStream)
   }
   else if (auto binary = getBinaryFromData(data); binary)
   {
-    sendBinaryData(*binary);
+    if (streamBinary)
+    {
+      sendBinaryData(*binary);
+    }
+    else
+    {
+      sendBinaryResponse(*binary);
+    }
   }
   else if (auto rb = getRingBufferFromData(data); rb)
   {
     // Convert the ring buffer to binary data
     BinaryData binaryData;
     rb->consumeAvailable(binaryData, true);
-    sendBinaryData(binaryData);
+    if (streamBinary)
+    {
+      sendBinaryData(binaryData);
+    }
+    else
+    {
+      sendBinaryResponse(binaryData);
+    }
   }
   else if (auto str = getStringFromData(data); str)
   {
@@ -430,12 +445,36 @@ void Session::sendResult(Data& data)
   }
   else if (auto binary = getBinaryFromData(data))
   {
-    sendBinaryData(*binary);
+    sendBinaryResponse(*binary);
   }
   else
   {
     // Null, Undefined, or anything unhandled — acknowledge with ok.
     sendJsonResponseWithCors(json{{"status", "ok"}});
+  }
+}
+
+void Session::sendBinaryResponse(const BinaryData& binary)
+{
+  try
+  {
+    http::response<http::string_body> res;
+    res.version(11);
+    res.result(http::status::ok);
+    res.set(http::field::server, kUserAgent);
+    res.set(http::field::content_type, "application/octet-stream");
+    res.set(http::field::access_control_allow_origin, "*");
+    res.body().assign(reinterpret_cast<const char*>(binary.data()), binary.size());
+    res.prepare_payload();
+
+    boost::beast::error_code ec;
+    http::write(stream_, res, ec);
+    do_close();
+  }
+  catch (const std::exception& e)
+  {
+    std::cerr << "Session::sendBinaryResponse: Exception while sending binary response: " << e.what() << std::endl;
+    do_close();
   }
 }
 

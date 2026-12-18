@@ -1,0 +1,953 @@
+#include "./instrument.h"
+
+#include <assets.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+#include <boost/beast/core/detail/base64.hpp>
+
+namespace hkp {
+
+namespace {
+
+constexpr double kMinSampleRate = 8000.0;
+constexpr double kMaxSampleRate = 384000.0;
+constexpr int kMinBlockSize = 1;
+
+std::string encodePresetBase64(const std::vector<uint8_t>& bytes)
+{
+  if (bytes.empty())
+  {
+    return {};
+  }
+  std::string out(boost::beast::detail::base64::encoded_size(bytes.size()), '\0');
+  const auto written = boost::beast::detail::base64::encode(out.data(), bytes.data(), bytes.size());
+  out.resize(written);
+  return out;
+}
+
+std::optional<std::vector<uint8_t>> decodePresetBase64(const std::string& text)
+{
+  if (text.empty())
+  {
+    return std::vector<uint8_t>{};
+  }
+  auto decoded = ::hkp::decodeBase64(text);
+  if (!decoded)
+  {
+    return std::nullopt;
+  }
+  return std::vector<uint8_t>(decoded->begin(), decoded->end());
+}
+
+int hexNibble(char c)
+{
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  return -1;
+}
+
+// Parses a hex string like "90 3C 64" or "903c64" (ignoring spaces, commas,
+// colons, and optional 0x prefixes) into raw bytes.
+bool parseHexBytes(const std::string& text, std::vector<uint8_t>& out, std::string& error)
+{
+  std::string digits;
+  digits.reserve(text.size());
+  for (std::size_t i = 0; i < text.size(); ++i)
+  {
+    const char c = text[i];
+    if (std::isspace(static_cast<unsigned char>(c)) || c == ',' || c == ':' || c == '-')
+    {
+      continue;
+    }
+    if (c == '0' && i + 1 < text.size() && (text[i + 1] == 'x' || text[i + 1] == 'X'))
+    {
+      ++i;
+      continue;
+    }
+    if (hexNibble(c) < 0)
+    {
+      error = "invalid hex character in MIDI string";
+      return false;
+    }
+    digits.push_back(c);
+  }
+  if (digits.size() % 2 != 0)
+  {
+    error = "odd number of hex digits in MIDI string";
+    return false;
+  }
+  out.reserve(out.size() + digits.size() / 2);
+  for (std::size_t i = 0; i < digits.size(); i += 2)
+  {
+    const uint8_t byte = static_cast<uint8_t>((hexNibble(digits[i]) << 4) | hexNibble(digits[i + 1]));
+    out.push_back(byte);
+  }
+  return true;
+}
+
+bool parseByteArrayJson(const json& arr, std::vector<uint8_t>& out, std::string& error)
+{
+  if (!arr.is_array())
+  {
+    error = "MIDI bytes must be an array of integers (0..255)";
+    return false;
+  }
+  out.reserve(out.size() + arr.size());
+  for (const auto& item : arr)
+  {
+    if (!item.is_number_integer() && !item.is_number_unsigned())
+    {
+      error = "MIDI byte array elements must be integers (0..255)";
+      return false;
+    }
+    const auto val = item.get<int64_t>();
+    if (val < 0 || val > 255)
+    {
+      error = "MIDI byte out of range (0..255)";
+      return false;
+    }
+    out.push_back(static_cast<uint8_t>(val));
+  }
+  return true;
+}
+
+// Parses a JSON value carrying raw MIDI in any of the supported shapes:
+//   - hex string: "90 3C 64"
+//   - flat byte array: [144, 60, 100, ...]
+//   - array of byte arrays: [[144, 60, 100], [144, 64, 100]]
+//   - array of timed objects: [{"frame": 0, "bytes": [144, 60, 100]}, ...]
+//   - single timed object: {"frame": 0, "bytes": [144, 60, 100]}
+bool parseMidiJson(const json& value, std::vector<plugin::RawMidiEvent>& events, std::string& error)
+{
+  if (value.is_null())
+  {
+    return true;
+  }
+  if (value.is_string())
+  {
+    std::vector<uint8_t> raw;
+    if (!parseHexBytes(value.get<std::string>(), raw, error))
+    {
+      return false;
+    }
+    auto parsed = plugin::parseRawMidiBytes(raw.data(), raw.size(), 0);
+    events.insert(events.end(),
+                  std::make_move_iterator(parsed.begin()),
+                  std::make_move_iterator(parsed.end()));
+    return true;
+  }
+  if (value.is_object())
+  {
+    if (!value.contains("bytes"))
+    {
+      error = "MIDI event object must contain a 'bytes' field";
+      return false;
+    }
+    const int frame = value.contains("frame") && value["frame"].is_number_integer()
+      ? value["frame"].get<int>()
+      : 0;
+    std::vector<uint8_t> raw;
+    if (value["bytes"].is_string())
+    {
+      if (!parseHexBytes(value["bytes"].get<std::string>(), raw, error))
+      {
+        return false;
+      }
+    }
+    else if (!parseByteArrayJson(value["bytes"], raw, error))
+    {
+      return false;
+    }
+    auto parsed = plugin::parseRawMidiBytes(raw.data(), raw.size(), frame);
+    events.insert(events.end(),
+                  std::make_move_iterator(parsed.begin()),
+                  std::make_move_iterator(parsed.end()));
+    return true;
+  }
+  if (!value.is_array())
+  {
+    error = "MIDI payload must be a byte array, event array, object, or hex string";
+    return false;
+  }
+  if (value.empty())
+  {
+    return true;
+  }
+
+  // Flat byte array: [0x90, 60, 100, ...]
+  if (value[0].is_number_integer() || value[0].is_number_unsigned())
+  {
+    std::vector<uint8_t> raw;
+    if (!parseByteArrayJson(value, raw, error))
+    {
+      return false;
+    }
+    auto parsed = plugin::parseRawMidiBytes(raw.data(), raw.size(), 0);
+    events.insert(events.end(),
+                  std::make_move_iterator(parsed.begin()),
+                  std::make_move_iterator(parsed.end()));
+    return true;
+  }
+
+  // Array of messages (byte arrays, hex strings, or {frame, bytes} objects)
+  for (const auto& entry : value)
+  {
+    if (!parseMidiJson(entry, events, error))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool isHttpRequestEnvelope(const json& j)
+{
+  return j.is_object()
+      && j.contains("meta")
+      && j["meta"].is_object()
+      && j["meta"].contains("method")
+      && j["meta"]["method"].is_string();
+}
+
+bool pathEndsWith(const std::string& path, const std::string& suffix)
+{
+  return path.size() >= suffix.size()
+      && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool parseBoolParam(const json& value, bool& out)
+{
+  if (value.is_boolean())
+  {
+    out = value.get<bool>();
+    return true;
+  }
+  if (value.is_string())
+  {
+    const auto s = value.get<std::string>();
+    if (s == "true" || s == "1" || s == "yes")
+    {
+      out = true;
+      return true;
+    }
+    if (s == "false" || s == "0" || s == "no")
+    {
+      out = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool parseDoubleParam(const json& value, double& out)
+{
+  if (value.is_number())
+  {
+    out = value.get<double>();
+    return std::isfinite(out);
+  }
+  if (value.is_string())
+  {
+    try
+    {
+      const double v = std::stod(value.get<std::string>());
+      if (std::isfinite(v))
+      {
+        out = v;
+        return true;
+      }
+    }
+    catch (...) {}
+  }
+  return false;
+}
+
+bool parseIntParam(const json& value, int& out)
+{
+  if (value.is_number_integer())
+  {
+    out = value.get<int>();
+    return true;
+  }
+  if (value.is_string())
+  {
+    try
+    {
+      out = std::stoi(value.get<std::string>());
+      return true;
+    }
+    catch (...) {}
+  }
+  return false;
+}
+
+json transportToJson(const plugin::Transport& t)
+{
+  return json{
+    {"bpm", t.bpm},
+    {"beat", t.beat},
+    {"playing", t.playing},
+    {"numerator", t.numerator},
+    {"denominator", t.denominator},
+  };
+}
+
+} // namespace
+
+Instrument::Instrument(const std::string& instanceId)
+  : Service(instanceId, serviceId())
+  , m_outputBuffer(std::make_shared<FloatRingBuffer>(instanceId))
+{
+}
+
+Instrument::~Instrument() = default;
+
+void Instrument::ensureScannedLocked() const
+{
+  if (!m_scanned)
+  {
+    m_availablePlugins = plugin::scanPlugins(/*instrumentsOnly=*/true);
+    m_scanned = true;
+  }
+}
+
+bool Instrument::applyTransportJsonLocked(const json& t)
+{
+  if (!t.is_object())
+  {
+    return false;
+  }
+  bool beatExplicitlySet = false;
+  if (t.contains("bpm") && t["bpm"].is_number())
+  {
+    const double bpm = t["bpm"].get<double>();
+    if (std::isfinite(bpm) && bpm > 0.0)
+    {
+      m_transport.bpm = bpm;
+    }
+  }
+  if (t.contains("beat") && t["beat"].is_number())
+  {
+    const double beat = t["beat"].get<double>();
+    if (std::isfinite(beat))
+    {
+      m_transport.beat = beat;
+      beatExplicitlySet = true;
+    }
+  }
+  if (t.contains("playing") && t["playing"].is_boolean())
+  {
+    m_transport.playing = t["playing"].get<bool>();
+  }
+  if (t.contains("numerator") && t["numerator"].is_number_integer())
+  {
+    const int num = t["numerator"].get<int>();
+    if (num > 0)
+    {
+      m_transport.numerator = num;
+    }
+  }
+  if (t.contains("denominator") && t["denominator"].is_number_integer())
+  {
+    const int den = t["denominator"].get<int>();
+    if (den > 0)
+    {
+      m_transport.denominator = den;
+    }
+  }
+  return beatExplicitlySet;
+}
+
+bool Instrument::reloadPluginLocked()
+{
+  m_plugin.reset();
+  m_error.clear();
+
+  // Drain any stale audio and queued MIDI from a prior plugin instance.
+  m_pendingMidi.clear();
+  if (m_outputBuffer)
+  {
+    m_outputBuffer->skipSamples(m_outputBuffer->availableCount());
+  }
+
+  if (m_pluginId.empty())
+  {
+    return true;
+  }
+
+  if (!plugin::pluginsSupported())
+  {
+    m_error = "audio plugin hosting is not enabled in this build";
+    return false;
+  }
+
+  const auto format = plugin::parseFormat(m_pluginFormat);
+  if (!format)
+  {
+    m_error = "unsupported plugin format: " + m_pluginFormat;
+    return false;
+  }
+
+  ensureScannedLocked();
+
+  const plugin::PluginRef target{*format, m_pluginId};
+  auto it = std::find_if(m_availablePlugins.begin(),
+                         m_availablePlugins.end(),
+                         [&](const plugin::PluginInfo& p) { return p.ref == target; });
+
+  plugin::PluginInfo info;
+  if (it != m_availablePlugins.end())
+  {
+    info = *it;
+  }
+  else
+  {
+    // Allow loading by explicit AU code even if the scan cache predated install.
+    info.ref = target;
+    info.name = m_pluginId;
+    info.instrument = true;
+  }
+
+  try
+  {
+    m_plugin = plugin::loadPlugin(info, m_sampleRate, m_blockSize, m_offline);
+    if (!m_presetBytes.empty())
+    {
+      if (!m_plugin->setState(m_presetBytes))
+      {
+        m_error = "plugin loaded, but refused presetState";
+      }
+    }
+    return true;
+  }
+  catch (const std::exception& e)
+  {
+    m_plugin.reset();
+    m_error = e.what();
+    return false;
+  }
+}
+
+json Instrument::configure(Data data)
+{
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto cfg = getJSONFromData(data);
+    if (cfg && cfg->is_object())
+    {
+      bool needReload = false;
+
+      if (cfg->contains("rescan") && (*cfg)["rescan"].is_boolean() && (*cfg)["rescan"].get<bool>())
+      {
+        m_availablePlugins = plugin::scanPlugins(/*instrumentsOnly=*/true);
+        m_scanned = true;
+      }
+
+      if (cfg->contains("pluginFormat") && (*cfg)["pluginFormat"].is_string())
+      {
+        const auto fmt = (*cfg)["pluginFormat"].get<std::string>();
+        if (fmt != m_pluginFormat)
+        {
+          m_pluginFormat = fmt;
+          needReload = true;
+        }
+      }
+
+      if (cfg->contains("pluginId") && (*cfg)["pluginId"].is_string())
+      {
+        const auto id = (*cfg)["pluginId"].get<std::string>();
+        if (id != m_pluginId)
+        {
+          m_pluginId = id;
+          m_presetBytes.clear();
+          m_presetStateBase64.clear();
+          needReload = true;
+        }
+      }
+
+      // Convenience object form: {"plugin": {"format": "au", "id": "..."}}
+      if (cfg->contains("plugin") && (*cfg)["plugin"].is_object())
+      {
+        const auto& p = (*cfg)["plugin"];
+        if (p.contains("format") && p["format"].is_string())
+        {
+          const auto fmt = p["format"].get<std::string>();
+          if (fmt != m_pluginFormat)
+          {
+            m_pluginFormat = fmt;
+            needReload = true;
+          }
+        }
+        if (p.contains("id") && p["id"].is_string())
+        {
+          const auto id = p["id"].get<std::string>();
+          if (id != m_pluginId)
+          {
+            m_pluginId = id;
+            m_presetBytes.clear();
+            m_presetStateBase64.clear();
+            needReload = true;
+          }
+        }
+      }
+
+      if (cfg->contains("sampleRate") && (*cfg)["sampleRate"].is_number())
+      {
+        const double sr = (*cfg)["sampleRate"].get<double>();
+        if (std::isfinite(sr) && sr >= kMinSampleRate && sr <= kMaxSampleRate && sr != m_sampleRate)
+        {
+          m_sampleRate = sr;
+          needReload = true;
+        }
+      }
+
+      if (cfg->contains("channels") && (*cfg)["channels"].is_number_integer())
+      {
+        const int ch = (*cfg)["channels"].get<int>();
+        if (ch == 1 || ch == 2)
+        {
+          m_channels = ch;
+        }
+      }
+
+      if (cfg->contains("blockSize") && (*cfg)["blockSize"].is_number_integer())
+      {
+        const int maxForRing = static_cast<int>(m_outputBuffer->getInternalBufferSize()) / m_channels;
+        const int bs = std::clamp((*cfg)["blockSize"].get<int>(), kMinBlockSize, maxForRing);
+        if (bs != m_blockSize)
+        {
+          m_blockSize = bs;
+          if (m_plugin && m_blockSize > m_plugin->maxFrames())
+          {
+            needReload = true;
+          }
+        }
+      }
+
+      if (cfg->contains("offline") && (*cfg)["offline"].is_boolean())
+      {
+        const bool off = (*cfg)["offline"].get<bool>();
+        if (off != m_offline)
+        {
+          m_offline = off;
+          needReload = true;
+        }
+      }
+
+      if (cfg->contains("transport") && (*cfg)["transport"].is_object())
+      {
+        applyTransportJsonLocked((*cfg)["transport"]);
+      }
+
+      bool presetUpdated = false;
+      if (cfg->contains("presetState") && (*cfg)["presetState"].is_string())
+      {
+        const auto b64 = (*cfg)["presetState"].get<std::string>();
+        if (b64.empty())
+        {
+          m_presetBytes.clear();
+          m_presetStateBase64.clear();
+        }
+        else if (auto decoded = decodePresetBase64(b64))
+        {
+          m_presetBytes = std::move(*decoded);
+          m_presetStateBase64 = b64;
+          presetUpdated = true;
+        }
+        else
+        {
+          m_error = "presetState is not valid base64";
+        }
+      }
+
+      if (needReload || (!m_pluginId.empty() && !m_plugin))
+      {
+        reloadPluginLocked();
+      }
+      else if (presetUpdated && m_plugin && !m_presetBytes.empty())
+      {
+        if (!m_plugin->setState(m_presetBytes))
+        {
+          m_error = "plugin refused presetState";
+        }
+        else
+        {
+          m_error.clear();
+        }
+      }
+
+      if (cfg->contains("reset") && (*cfg)["reset"].is_boolean() && (*cfg)["reset"].get<bool>())
+      {
+        m_pendingMidi.clear();
+        if (m_plugin)
+        {
+          m_plugin->reset();
+        }
+        if (m_outputBuffer)
+        {
+          m_outputBuffer->skipSamples(m_outputBuffer->availableCount());
+        }
+      }
+
+      if (cfg->contains("capturePreset") && (*cfg)["capturePreset"].is_boolean()
+          && (*cfg)["capturePreset"].get<bool>())
+      {
+        if (m_plugin)
+        {
+          m_presetBytes = m_plugin->state();
+          m_presetStateBase64 = encodePresetBase64(m_presetBytes);
+        }
+      }
+    }
+  }
+
+  return Service::configure(data);
+}
+
+json Instrument::getState() const
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  ensureScannedLocked();
+
+  json plugins = json::array();
+  for (const auto& p : m_availablePlugins)
+  {
+    plugins.push_back(plugin::toJson(p));
+  }
+
+  json state{
+    {"pluginsSupported", plugin::pluginsSupported()},
+    {"availablePlugins", plugins},
+    {"pluginFormat", m_pluginFormat},
+    {"pluginId", m_pluginId},
+    {"pluginName", m_plugin ? m_plugin->info().name : std::string()},
+    {"pluginVendor", m_plugin ? m_plugin->info().vendor : std::string()},
+    {"loaded", m_plugin != nullptr},
+    {"sampleRate", m_sampleRate},
+    {"blockSize", m_blockSize},
+    {"channels", m_channels},
+    {"offline", m_offline},
+    {"transport", transportToJson(m_transport)},
+    {"latency", m_plugin ? m_plugin->latency() : 0},
+    {"pendingMidi", m_pendingMidi.size()},
+    {"error", m_error},
+  };
+  if (!m_presetStateBase64.empty())
+  {
+    state["presetState"] = m_presetStateBase64;
+  }
+  return Service::mergeStateWith(state);
+}
+
+Data Instrument::failLocked(const std::string& message)
+{
+  m_error = message;
+  sendNotification(json{{"error", m_error}});
+  return Data(json{{"error", m_error}});
+}
+
+Data Instrument::process(Data data)
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+
+  if (!m_plugin)
+  {
+    if (!m_pluginId.empty())
+    {
+      reloadPluginLocked();
+    }
+    if (!m_plugin)
+    {
+      return failLocked(m_error.empty() ? "instrument: no plugin loaded" : m_error);
+    }
+  }
+
+  int frames = m_blockSize;
+  std::vector<plugin::RawMidiEvent> events;
+  bool resetBeforeRender = false;
+  bool shouldRender = true;
+  std::string parseError;
+
+  auto applyQueryParams = [&](const json& query) {
+    if (!query.is_object())
+    {
+      return;
+    }
+    double dval = 0.0;
+    int ival = 0;
+    bool bval = false;
+    if (query.contains("bpm") && parseDoubleParam(query["bpm"], dval) && dval > 0.0)
+    {
+      m_transport.bpm = dval;
+    }
+    if (query.contains("beat") && parseDoubleParam(query["beat"], dval))
+    {
+      m_transport.beat = dval;
+    }
+    if (query.contains("playing") && parseBoolParam(query["playing"], bval))
+    {
+      m_transport.playing = bval;
+    }
+    if (query.contains("numerator") && parseIntParam(query["numerator"], ival) && ival > 0)
+    {
+      m_transport.numerator = ival;
+    }
+    if (query.contains("denominator") && parseIntParam(query["denominator"], ival) && ival > 0)
+    {
+      m_transport.denominator = ival;
+    }
+    if (query.contains("blockSize") && parseIntParam(query["blockSize"], ival) && ival > 0)
+    {
+      frames = ival;
+    }
+    else if (query.contains("frameCount") && parseIntParam(query["frameCount"], ival) && ival > 0)
+    {
+      frames = ival;
+    }
+    if (query.contains("reset") && parseBoolParam(query["reset"], bval))
+    {
+      resetBeforeRender = bval;
+    }
+    if (query.contains("render") && parseBoolParam(query["render"], bval))
+    {
+      shouldRender = bval;
+    }
+  };
+
+  auto applyHttpMeta = [&](const json& meta) {
+    if (!meta.is_object())
+    {
+      return;
+    }
+    if (meta.contains("path") && meta["path"].is_string())
+    {
+      const auto p = meta["path"].get<std::string>();
+      if (pathEndsWith(p, "/midi"))
+      {
+        shouldRender = false;
+      }
+    }
+    if (meta.contains("query"))
+    {
+      applyQueryParams(meta["query"]);
+    }
+  };
+
+  std::function<bool(const json&)> parseJsonPayload = [&](const json& j) -> bool {
+    if (j.is_object())
+    {
+      // Automatically unwrap an HTTP request envelope from http-server-subservices
+      // ({ meta: { method, path, query, ... }, body?: ... }) so an endpoint can
+      // pipe straight into instrument without a glue service.
+      if (isHttpRequestEnvelope(j))
+      {
+        applyHttpMeta(j["meta"]);
+        if (j.contains("body") && !j["body"].is_null())
+        {
+          return parseJsonPayload(j["body"]);
+        }
+        return true;
+      }
+      if (j.contains("transport") && j["transport"].is_object())
+      {
+        applyTransportJsonLocked(j["transport"]);
+      }
+      if (j.contains("blockSize") && j["blockSize"].is_number_integer())
+      {
+        const int req = j["blockSize"].get<int>();
+        if (req > 0)
+        {
+          frames = req;
+        }
+      }
+      else if (j.contains("frameCount") && j["frameCount"].is_number_integer())
+      {
+        const int req = j["frameCount"].get<int>();
+        if (req > 0)
+        {
+          frames = req;
+        }
+      }
+      if (j.contains("reset") && j["reset"].is_boolean())
+      {
+        resetBeforeRender = j["reset"].get<bool>();
+      }
+      if (j.contains("render") && j["render"].is_boolean())
+      {
+        shouldRender = j["render"].get<bool>();
+      }
+      if (j.contains("midi"))
+      {
+        if (!parseMidiJson(j["midi"], events, parseError))
+        {
+          return false;
+        }
+      }
+      if (j.contains("bytes"))
+      {
+        if (!parseMidiJson(j, events, parseError))
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (j.is_array() || j.is_string())
+    {
+      return parseMidiJson(j, events, parseError);
+    }
+    if (j.is_null())
+    {
+      return true;
+    }
+    parseError = "instrument expects raw MIDI bytes, JSON, MixedData, or empty input";
+    return false;
+  };
+
+  if (auto mixed = getMixedDataFromData(data))
+  {
+    if (!mixed->meta.is_null())
+    {
+      if (mixed->meta.is_object() && mixed->meta.contains("method") && mixed->meta["method"].is_string())
+      {
+        applyHttpMeta(mixed->meta);
+      }
+      else if (!parseJsonPayload(mixed->meta))
+      {
+        return failLocked("instrument: " + parseError);
+      }
+    }
+    if (!mixed->binary.empty())
+    {
+      auto parsed = plugin::parseRawMidiBytes(mixed->binary.data(), mixed->binary.size(), 0);
+      events.insert(events.end(),
+                    std::make_move_iterator(parsed.begin()),
+                    std::make_move_iterator(parsed.end()));
+    }
+  }
+  else if (auto bin = getBinaryFromData(data))
+  {
+    if (!bin->empty())
+    {
+      events = plugin::parseRawMidiBytes(bin->data(), bin->size(), 0);
+    }
+  }
+  else if (auto j = getJSONFromData(data))
+  {
+    if (!parseJsonPayload(*j))
+    {
+      return failLocked("instrument: " + parseError);
+    }
+  }
+  else if (auto s = getStringFromData(data))
+  {
+    if (!s->empty())
+    {
+      std::vector<uint8_t> raw;
+      if (!parseHexBytes(*s, raw, parseError))
+      {
+        return failLocked("instrument: " + parseError);
+      }
+      events = plugin::parseRawMidiBytes(raw.data(), raw.size(), 0);
+    }
+  }
+  else if (!isUndefined(data) && !isNull(data))
+  {
+    return failLocked("instrument expects raw MIDI bytes, JSON, MixedData, or empty input");
+  }
+
+  if (resetBeforeRender)
+  {
+    m_pendingMidi.clear();
+    m_plugin->reset();
+  }
+
+  // Enqueue-only path (e.g. POST /midi or { midi: [...], render: false }):
+  // buffer incoming raw MIDI for the next rendered audio block without
+  // advancing audio time or emitting an extra block.
+  if (!shouldRender)
+  {
+    const std::size_t queued = events.size();
+    m_pendingMidi.insert(m_pendingMidi.end(),
+                         std::make_move_iterator(events.begin()),
+                         std::make_move_iterator(events.end()));
+    m_error.clear();
+    return Data(json{
+      {"queued", queued},
+      {"pending", m_pendingMidi.size()},
+    });
+  }
+
+  // Prepend any queued MIDI events so they play at the start of this block.
+  if (!m_pendingMidi.empty())
+  {
+    m_pendingMidi.insert(m_pendingMidi.end(),
+                         std::make_move_iterator(events.begin()),
+                         std::make_move_iterator(events.end()));
+    events = std::move(m_pendingMidi);
+    m_pendingMidi.clear();
+  }
+
+  const int maxForRing = static_cast<int>(m_outputBuffer->getInternalBufferSize()) / m_channels;
+  frames = std::clamp(frames, kMinBlockSize, maxForRing);
+
+  for (auto& e : events)
+  {
+    e.frame = std::clamp(e.frame, 0, frames - 1);
+  }
+  std::stable_sort(events.begin(), events.end(), [](const plugin::RawMidiEvent& a, const plugin::RawMidiEvent& b) {
+    return a.frame < b.frame;
+  });
+
+  const auto n = static_cast<std::size_t>(frames);
+  m_left.assign(n, 0.0f);
+  m_right.assign(n, 0.0f);
+
+  m_plugin->process(m_left.data(), m_right.data(), frames, events, m_transport);
+
+  // Advance musical beat when transport is playing so ticks without an explicit
+  // `beat` stay continuous; a subsequent transport update snaps cleanly.
+  if (m_transport.playing && m_sampleRate > 0.0)
+  {
+    m_transport.beat += static_cast<double>(frames) * (m_transport.bpm / 60.0 / m_sampleRate);
+  }
+
+  const std::size_t totalSamples = n * static_cast<std::size_t>(m_channels);
+  m_interleaved.resize(totalSamples);
+  if (m_channels == 1)
+  {
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      m_interleaved[i] = 0.5f * (m_left[i] + m_right[i]);
+    }
+  }
+  else
+  {
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      m_interleaved[i * 2]     = m_left[i];
+      m_interleaved[i * 2 + 1] = m_right[i];
+    }
+  }
+
+  // Ensure space in the ring buffer if an upstream caller didn't drain earlier blocks.
+  const unsigned int capacity = m_outputBuffer->getInternalBufferSize();
+  const unsigned int avail = m_outputBuffer->availableCount();
+  if (avail + totalSamples > capacity)
+  {
+    m_outputBuffer->skipSamples(static_cast<unsigned int>(avail + totalSamples - capacity));
+  }
+
+  m_outputBuffer->appendBinary(reinterpret_cast<const char*>(m_interleaved.data()),
+                               static_cast<unsigned int>(totalSamples * sizeof(float)));
+  m_error.clear();
+  return Data(m_outputBuffer);
+}
+
+} // namespace hkp

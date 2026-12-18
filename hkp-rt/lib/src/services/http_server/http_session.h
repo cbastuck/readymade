@@ -73,7 +73,7 @@ public:
   void on_write(bool close, boost::beast::error_code ec, std::size_t bytes_transferred);
   void do_close(bool notify = true);
 
-  void sendDataSync(Data& data, bool useEventStream = false);
+  void sendDataSync(Data& data, bool useEventStream = false, bool streamBinary = false);
 
   // Answers with the response envelope `data` holds and answers true, or
   // answers false and sends nothing when `data` is not one. See
@@ -151,6 +151,7 @@ public:
 
 private:
   void sendJsonData(const json& j, bool useEventStream = false);
+  void sendBinaryResponse(const BinaryData& binary);
   void sendBinaryData(const BinaryData& binary);
 
 private:

@@ -21,6 +21,7 @@ import HttpEndpointUI from "./ui/HttpEndpointUI";
 import RssUI from "./ui/RssUI";
 import SubServiceUI from "./ui/SubServiceUI";
 import AssetUI from "./ui/AssetUI";
+import InstrumentUI from "./ui/InstrumentUI";
 
 export type ServiceLookup = {
   serviceId?: ServiceClass["serviceId"];
@@ -88,6 +89,8 @@ function findServiceUIByKey(
       return RssUI;
     case "asset":
       return AssetUI;
+    case "instrument":
+      return InstrumentUI;
   }
   return null;
 }

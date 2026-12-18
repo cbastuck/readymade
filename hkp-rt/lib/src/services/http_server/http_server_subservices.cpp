@@ -197,6 +197,15 @@ void HttpServerSubservices::onNewSession(std::shared_ptr<Session> session,
     return;
   }
 
+  // OPTIONS is a protocol-level concern (CORS preflight) — answer inline,
+  // matching http-server, so cross-origin browser callers can POST JSON or
+  // binary payloads directly to this endpoint.
+  if (method == "OPTIONS")
+  {
+    session->sendCorsPreflightResponse();
+    return;
+  }
+
   // Describe the request the same way hkp-node's http-server-subservices does,
   // so a pipeline written for one runtime works on the other:
   //   meta.method / meta.path / meta.query / meta.headers, plus
@@ -714,6 +723,15 @@ void HttpServerSubservices::publishToStream(const Data& data)
   else if (const auto* text = boost::get<std::string>(&data))
   {
     chunk = std::make_shared<const std::vector<uint8_t>>(text->begin(), text->end());
+  }
+  else if (auto rb = getRingBufferFromData(data))
+  {
+    BinaryData bytes;
+    rb->consumeAvailable(bytes, true);
+    if (!bytes.empty())
+    {
+      chunk = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+    }
   }
   if (chunk && !chunk->empty())
   {

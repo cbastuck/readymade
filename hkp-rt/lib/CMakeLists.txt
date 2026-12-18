@@ -27,6 +27,21 @@ if(IOS)
   set(CMAKE_OSX_ARCHITECTURES "arm64")
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
+  set(_HKP_PLUGINS_DEFAULT ON)
+else()
+  set(_HKP_PLUGINS_DEFAULT OFF)
+endif()
+option(HKP_PLUGINS_ENABLED "Enable native audio plugin hosting (AU on macOS)" ${_HKP_PLUGINS_DEFAULT})
+
+if(HKP_PLUGINS_ENABLED AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
+  message(STATUS "hkp-rt-lib: Audio Unit plugin hosting enabled")
+  list(APPEND PLATFORM_SRC src/plugin/audio_plugin_au.mm)
+  set_source_files_properties(src/plugin/audio_plugin_au.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  list(APPEND PLATFORM_DEFINES "HKP_AU_PLUGINS_ENABLED=1")
+  set(_HKP_AU_PLUGINS ON)
+endif()
+
 option(ENABLE_FFMPEG "Enable FFMPEG support" ON)
 
 if (AVCPP_FOUND AND ENABLE_FFMPEG)
@@ -121,6 +136,8 @@ target_sources(${PROJECT_NAME}
       src/services/speech_to_text.cpp
       src/services/text_to_speech.cpp
       src/services/audio_encode.cpp
+      src/plugin/audio_plugin.cpp
+      src/services/instrument.cpp
       src/services/tts_inflect.cpp
       src/services/websocket_writer.cpp
       src/services/peer_server/peer_registry.cpp
@@ -179,6 +196,10 @@ endif()
 if(_HKP_MP4_TO_WAV)
   # fdk-aac IMPORTED target carries its own include dirs and library path.
   target_link_libraries(${PROJECT_NAME} PRIVATE FDK-AAC::fdk-aac)
+endif()
+
+if(_HKP_AU_PLUGINS)
+  target_link_libraries(${PROJECT_NAME} PUBLIC "-framework AVFAudio" "-framework Foundation")
 endif()
 
 target_include_directories(${PROJECT_NAME}

@@ -1,0 +1,183 @@
+{
+  "boardName": "Instrument",
+  "description": "Host a local Audio Unit instrument plugin on hkp-rt, send raw MIDI messages and transport updates, and hear the rendered audio block back in the browser.\n\nDefaults to Apple's built-in DLSMusicDevice (`aumu dls  appl`) at 44.1 kHz mono so it works out of the box on macOS. Switch plugins, block size, or channel count in the Instrument service panel.",
+  "runtimes": [
+    {
+      "id": "cpp",
+      "name": "hkp-rt",
+      "type": "rest",
+      "url": "http://HKP_RUNTIME_HOST:8080",
+      "state": {
+        "wrapServices": false
+      }
+    },
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "cpp": [
+      {
+        "uuid": "inst",
+        "serviceId": "instrument",
+        "serviceName": "Instrument",
+        "state": {
+          "pluginFormat": "au",
+          "pluginId": "aumu dls  appl",
+          "sampleRate": 44100,
+          "blockSize": 8192,
+          "channels": 1,
+          "transport": {
+            "bpm": 120,
+            "beat": 0,
+            "playing": true,
+            "numerator": 4,
+            "denominator": 4
+          }
+        }
+      }
+    ],
+    "ui": [
+      {
+        "uuid": "audio-out",
+        "serviceId": "hookup.to/service/audio-output",
+        "serviceName": "Audio Output",
+        "state": {
+          "sampleRate": 44100,
+          "fadeInTime": 0
+        }
+      }
+    ]
+  },
+  "facade": {
+    "layout": "single",
+    "panels": [
+      {
+        "id": "instrument-panel",
+        "title": "Instrument",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
+            {
+              "direction": "row",
+              "gap": 8,
+              "items": [
+                {
+                  "type": "button",
+                  "label": "Play C4",
+                  "serviceUuid": "inst",
+                  "action": "process",
+                  "payload": {
+                    "midi": [144, 60, 100],
+                    "transport": {
+                      "bpm": 120,
+                      "playing": true
+                    }
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Play E4",
+                  "serviceUuid": "inst",
+                  "action": "process",
+                  "payload": {
+                    "midi": [144, 64, 100]
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Play G4",
+                  "serviceUuid": "inst",
+                  "action": "process",
+                  "payload": {
+                    "midi": [144, 67, 100]
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Next Block",
+                  "serviceUuid": "inst",
+                  "action": "process",
+                  "payload": {}
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 8,
+              "items": [
+                {
+                  "type": "button",
+                  "label": "All Notes Off",
+                  "serviceUuid": "inst",
+                  "action": "process",
+                  "payload": {
+                    "midi": [176, 123, 0]
+                  }
+                },
+                {
+                  "type": "button",
+                  "label": "Reset Plugin",
+                  "serviceUuid": "inst",
+                  "configure": {
+                    "reset": true
+                  }
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 16,
+              "items": [
+                {
+                  "type": "text",
+                  "label": "Plugin",
+                  "source": {
+                    "serviceUuid": "inst",
+                    "path": "pluginName"
+                  },
+                  "placeholder": "None"
+                },
+                {
+                  "type": "text",
+                  "label": "Block Size",
+                  "source": {
+                    "serviceUuid": "inst",
+                    "path": "blockSize"
+                  },
+                  "placeholder": "—"
+                },
+                {
+                  "type": "text",
+                  "label": "Channels",
+                  "source": {
+                    "serviceUuid": "inst",
+                    "path": "channels"
+                  },
+                  "placeholder": "—"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "notices": [
+      {
+        "source": {
+          "serviceUuid": "inst",
+          "path": "error"
+        },
+        "tone": "error"
+      }
+    ]
+  }
+}

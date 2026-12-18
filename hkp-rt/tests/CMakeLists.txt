@@ -66,6 +66,7 @@ add_executable(hkp-rt-service-tests
   stream_broadcast.test.cpp
   message.test.cpp
   service_audio_encode.test.cpp
+  service_instrument.test.cpp
   service_websocket_writer.test.cpp
   runtime_no_input.test.cpp
   service_asset.test.cpp

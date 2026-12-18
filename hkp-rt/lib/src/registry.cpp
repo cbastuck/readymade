@@ -42,6 +42,7 @@
 #include "./services/speech_to_text.h"
 #include "./services/text_to_speech.h"
 #include "./services/audio_encode.h"
+#include "./services/instrument.h"
 
 #if HKP_MP4_TO_WAV_ENABLED
   #include "./services/mp4_to_wav.h"
@@ -86,6 +87,7 @@ using ServiceTypes = Registry::TypeList<
   ,SpeechToText
   ,TextToSpeech
   ,AudioEncode
+  ,Instrument
 #if HKP_MP4_TO_WAV_ENABLED
   ,Mp4ToWav
 #endif

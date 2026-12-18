@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.15...3.31)
 project(hkp-cpp VERSION 1.0 LANGUAGES CXX)
 
+if(APPLE AND NOT IOS)
+    enable_language(OBJCXX)
+endif()
+
 include(CTest)
 
 # Whether to build this project's test suites, captured before the dependencies
