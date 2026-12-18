@@ -430,6 +430,11 @@ export type CanvasWidget = {
   serviceUuid: string;
 };
 
+export type RemotePluginUIWidget = {
+  type: "remote-plugin-ui";
+  serviceUuid: string;
+};
+
 // The camera, as a thing on the board's surface rather than in its workings.
 //
 // Like `canvas` and `xy-pad` this is a service's own surface embedded in a
@@ -849,6 +854,7 @@ export type FacadeWidget =
   | LineChartWidget
   | LayoutWidget
   | CanvasWidget
+  | RemotePluginUIWidget
   | CameraWidget
   | DetectWidget
   | XYPadWidget

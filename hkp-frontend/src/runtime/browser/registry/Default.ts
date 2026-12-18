@@ -95,6 +95,7 @@ import StopperDescriptor from "../services/Stopper";
 import ConfiguratorDescriptor from "../services/Configurator";
 import AudioInputDescriptor from "../services/AudioInput";
 import AudioOutputDescriptor from "../services/AudioOutput";
+import RemotePluginUIDescriptor from "../services/RemotePluginUI";
 import SoundDescriptor from "../services/Sound";
 import GifEncoderDescriptor from "../services/GifEncoder";
 
@@ -219,6 +220,7 @@ export const defaultRegistry: Array<ServiceModule> = [
   // Audio I/O
   AudioInputDescriptor,
   AudioOutputDescriptor,
+  RemotePluginUIDescriptor,
   SoundDescriptor,
 
   // Crypto

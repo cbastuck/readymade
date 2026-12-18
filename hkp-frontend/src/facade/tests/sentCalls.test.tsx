@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { BoardContextState } from "hkp-frontend/src/BoardContext";
 import { executeActions } from "../executeActions";
 import FacadeRenderer from "../FacadeRenderer";
-import { FacadeViewProvider } from "../FacadeViewContext";
+import { FacadeViewProvider, useFacadeView } from "../FacadeViewContext";
 import { createSendLog } from "../sentCalls";
 import { BADGE_LABEL } from "../panels/BindingsBadge";
 import type { FacadeDescriptor, FacadePanel } from "../types";
@@ -157,12 +157,24 @@ describe("a widget's sends under its bindings", () => {
   } as unknown as FacadePanel;
   const facade: FacadeDescriptor = { layout: "single", panels: [panel] };
 
+  // Stands in for the toolbar's editor switch: badges are drawn only while
+  // the editor is open.
+  function EditorToggle() {
+    const view = useFacadeView();
+    return (
+      <button type="button" onClick={() => view?.toggleEditor()}>
+        toggle the facade editor
+      </button>
+    );
+  }
+
   // The store as FacadeRenderer keeps it, the send log with it, and the badge
-  // that opens the editor on a widget.
+  // that selects a widget in the editor.
   function renderFacade() {
     localStorage.setItem("hkp-facade-runtime-sends-board", "true");
     return render(
       <FacadeViewProvider boardName="sends-board">
+        <EditorToggle />
         <FacadeRenderer
           facade={facade}
           boardContext={boardContext}
@@ -175,6 +187,7 @@ describe("a widget's sends under its bindings", () => {
   }
 
   function openEditorOn(site: string) {
+    fireEvent.click(screen.getByRole("button", { name: "toggle the facade editor" }));
     const host = document.querySelector(`[data-facade-site="${site}"]`) as HTMLElement;
     fireEvent.click(within(host).getByRole("button", { name: BADGE_LABEL }));
     return screen.getByRole("tabpanel", { name: "Acts on" });

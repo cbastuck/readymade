@@ -242,12 +242,12 @@ the board. The one exception is a composition: there each unit brings its own
 facade, and changes to it show up but aren't saved yet. The editor tells you
 when that's the case.
 
-When the facade and the board are both on screen ("Facade above the board"),
-every widget that's connected to something gets a small link badge in its
-corner. Click it and the editor opens on that widget. The tree and the facade
-follow each other, so selecting a widget in the tree highlights it on the
-facade too. A deployed board has no editor and no badges: to change one,
-change it in the playground and deploy it again.
+While the editor is open, every widget that's connected to something gets a
+small link badge in its corner. Click it and the editor jumps to that widget.
+With the editor closed the badges are gone and the facade is just the app.
+The tree and the facade follow each other, so selecting a widget in the tree
+highlights it on the facade too. A deployed board has no editor and no
+badges: to change one, change it in the playground and deploy it again.
 
 ### What a widget is connected to
 

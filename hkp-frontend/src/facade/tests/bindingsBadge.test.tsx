@@ -3,14 +3,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 
 import type { BoardContextState } from "hkp-frontend/src/BoardContext";
 import FacadeRenderer from "../FacadeRenderer";
-import { FacadeViewProvider } from "../FacadeViewContext";
+import { FacadeViewProvider, useFacadeView } from "../FacadeViewContext";
 import { BADGE_LABEL } from "../panels/BindingsBadge";
 import type { FacadeDescriptor } from "../types";
 
 /**
- * The badge on a facade widget, in the board + facade view: it opens the
- * facade editor on that widget, on what the widget binds — and the editor and
- * the facade go on pointing at the same widget.
+ * The badge on a facade widget, drawn while the facade editor is open: it
+ * selects that widget in the editor, on what the widget binds — and the editor
+ * and the facade go on pointing at the same widget.
  */
 
 vi.mock("hkp-frontend/src/runtime/ui/revealService", () => ({
@@ -70,10 +70,26 @@ const facade = {
   ],
 } as unknown as FacadeDescriptor;
 
-function renderFacade({ split = true, editable = true } = {}) {
+const TOGGLE_EDITOR = "toggle the facade editor";
+
+/** Stands in for the toolbar's editor switch. */
+function EditorToggle() {
+  const view = useFacadeView();
+  return (
+    <button type="button" onClick={() => view?.toggleEditor()}>
+      {TOGGLE_EDITOR}
+    </button>
+  );
+}
+
+const toggleEditor = () =>
+  fireEvent.click(screen.getByRole("button", { name: TOGGLE_EDITOR }));
+
+function renderFacade({ split = true, editable = true, editorOpen = true } = {}) {
   localStorage.setItem(`hkp-facade-runtime-${BOARD}`, String(split));
-  return render(
+  const result = render(
     <FacadeViewProvider boardName={BOARD} editable={editable}>
+      <EditorToggle />
       <FacadeRenderer
         facade={facade}
         boardContext={boardContext}
@@ -83,6 +99,10 @@ function renderFacade({ split = true, editable = true } = {}) {
       />
     </FacadeViewProvider>,
   );
+  if (editorOpen) {
+    toggleEditor();
+  }
+  return result;
 }
 
 function host(site: string): HTMLElement {
@@ -98,8 +118,6 @@ const treeRow = (label: RegExp) =>
     label.test(item.querySelector(".hkp-editor-tree-label")?.textContent ?? ""),
   )!;
 
-const editor = () => screen.queryByRole("region", { name: "Selected element" });
-
 beforeEach(() => {
   localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
@@ -112,19 +130,33 @@ describe("a facade widget's binding badge", () => {
     expect(within(host("form/3")).queryByRole("button", { name: BADGE_LABEL })).toBeNull();
   });
 
-  it("is not drawn without the board beside the facade", () => {
-    renderFacade({ split: false });
+  it("is not drawn while the editor is closed", () => {
+    renderFacade({ editorOpen: false });
     expect(screen.queryByRole("button", { name: BADGE_LABEL })).toBeNull();
   });
 
+  it("comes and goes with the editor", () => {
+    renderFacade();
+    toggleEditor();
+    expect(screen.queryByRole("button", { name: BADGE_LABEL })).toBeNull();
+    toggleEditor();
+    expect(screen.getAllByRole("button", { name: BADGE_LABEL })).toHaveLength(3);
+  });
+
+  it("is drawn without the board beside the facade, while the editor is open", () => {
+    renderFacade({ split: false });
+    expect(screen.getAllByRole("button", { name: BADGE_LABEL })).toHaveLength(3);
+  });
+
   it("is not drawn where the facade cannot be edited, as on a deployed board", () => {
+    // The toolbar offers no editor there; asking for it anyway opens nothing.
     renderFacade({ editable: false });
     expect(screen.queryByRole("button", { name: BADGE_LABEL })).toBeNull();
   });
 
-  it("opens the editor on its widget, on what the widget acts on", async () => {
+  it("selects its widget in the editor, on what the widget acts on", async () => {
     renderFacade();
-    expect(editor()).toBeNull();
+    expect(treeRow(/Greet$/).getAttribute("aria-selected")).not.toBe("true");
     fireEvent.click(badgeOf("form/1.0"));
 
     expect(treeRow(/Greet$/).getAttribute("aria-selected")).toBe("true");

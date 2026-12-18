@@ -60,6 +60,17 @@ Place `instrument` inside `http-server-subservices` (`onRequest`):
 - `POST /midi` (or any payload with `"render": false`) queues raw MIDI events for the next rendered block and answers `{ "queued": N, "pending": M }` without advancing audio time or emitting an extra audio block.
 - On the caller side, pipe `http-client` into `audio-output` with `stream: true`, matching `sampleRate` and `channels` (`1` or `2`), for gapless Web Audio playback.
 
+### Remote plugin UI
+
+The same `http-server-subservices` endpoint also exposes the hosted Audio Unit's UI offscreen (no macOS Screen Recording permission required; UI operations never hold the audio render lock):
+- `GET /ui` (or `/ui/info`) — opens the plugin's editor offscreen (AUv2 custom Cocoa UI, `AUGenericView` fallback, or AUv3 view controller) and returns `{ hasEditor, open, width, height, pluginName, parameters }`.
+- `GET /ui/frame?format=jpeg|png&quality=0.8` — captures and returns an encoded frame (`image/jpeg` or `image/png`) with `X-UI-Width` and `X-UI-Height` headers.
+- `POST /ui/input` — forwards pointer, drag, scroll, and keyboard events (`mouseDown`, `mouseUp`, `mouseMove`, `click`, `doubleClick`, `rightClick`, `drag`, `scroll`, `keyDown`, `keyUp`) in top-left editor coordinates.
+- `GET /ui/parameters` & `POST /ui/parameter` — inspects and sets parameters directly on the Audio Unit's `AUParameterTree` (`{ address, value }`).
+- `POST /ui/close` — detaches and closes the offscreen editor window.
+
+Use the browser `Remote Plugin UI` service (`hookup.to/service/remote-plugin-ui`) pointed at `hkp-mount://<runtime>/<endpoint>` (or the direct endpoint URL) to view and interact with the remote plugin UI and its parameter sliders in real time.
+
 ## Demo boards
 
 - `instrument-demo-board.json` — play notes on Apple's built-in `DLSMusicDevice` hosted on `hkp-rt` and hear each rendered block in the browser.

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ServiceUIProps } from "hkp-frontend/src/types";
 import RuntimeRestServiceUI from "../RuntimeRestServiceUI";
 import SelectorField, {
@@ -66,12 +66,14 @@ export default function InstrumentUI(props: ServiceUIProps) {
   });
   const [error, setError] = useState<string>("");
 
-  const onUpdate = (message: any) => {
+  const onUpdate = useCallback((message: any) => {
     if (!message || typeof message !== "object") {
       return;
     }
     if (Array.isArray(message.availablePlugins)) {
-      setAvailablePlugins(message.availablePlugins);
+      setAvailablePlugins((prev) =>
+        prev === message.availablePlugins ? prev : message.availablePlugins,
+      );
     }
     if (typeof message.pluginId === "string") {
       setPluginId(message.pluginId);
@@ -95,12 +97,32 @@ export default function InstrumentUI(props: ServiceUIProps) {
       setLatency(message.latency);
     }
     if (message.transport && typeof message.transport === "object") {
-      setTransport((prev) => ({ ...prev, ...message.transport }));
+      setTransport((prev) => {
+        const t = message.transport;
+        const next: TransportState = {
+          bpm: typeof t.bpm === "number" ? t.bpm : prev.bpm,
+          beat: typeof t.beat === "number" ? t.beat : prev.beat,
+          playing: typeof t.playing === "boolean" ? t.playing : prev.playing,
+          numerator: typeof t.numerator === "number" ? t.numerator : prev.numerator,
+          denominator:
+            typeof t.denominator === "number" ? t.denominator : prev.denominator,
+        };
+        if (
+          prev.bpm === next.bpm &&
+          prev.beat === next.beat &&
+          prev.playing === next.playing &&
+          prev.numerator === next.numerator &&
+          prev.denominator === next.denominator
+        ) {
+          return prev;
+        }
+        return next;
+      });
     }
     if (typeof message.error === "string") {
       setError(message.error);
     }
-  };
+  }, []);
 
   const pluginOptions = useMemo(() => {
     return availablePlugins.reduce(

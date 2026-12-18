@@ -10,6 +10,7 @@ import { QrCodeRenderer } from "./renderers/QrCodeRenderer";
 import { FilePickRenderer } from "./renderers/FilePickRenderer";
 import { MessageListRenderer } from "./renderers/MessageListRenderer";
 import { CanvasRenderer } from "./renderers/CanvasRenderer";
+import { RemotePluginUIRenderer } from "./renderers/RemotePluginUIRenderer";
 import { CameraRenderer } from "./renderers/CameraRenderer";
 import { DetectRenderer } from "./renderers/DetectRenderer";
 import { XYPadRenderer } from "./renderers/XYPadRenderer";
@@ -47,6 +48,7 @@ export const widgetRegistry: Record<
   "file-pick": FilePickRenderer,
   "message-list": MessageListRenderer,
   canvas: CanvasRenderer,
+  "remote-plugin-ui": RemotePluginUIRenderer,
   camera: CameraRenderer,
   detect: DetectRenderer,
   "xy-pad": XYPadRenderer,

@@ -471,4 +471,34 @@ describe("a request that fails", () => {
       "No response within 50 ms",
     );
   });
+
+  it("resolves hkp-mount:// on demand through the browser coordinator", async () => {
+    const app = {
+      ...createMockApp(),
+      coordinator: {
+        resolveMountUrl: vi.fn((ref: string) =>
+          ref === "hkp-mount://remote/endpoint"
+            ? "http://192.168.1.42:8892/"
+            : null,
+        ),
+      },
+    };
+    const svc = HttpClientDescriptor.create(
+      app as any,
+      "test-board",
+      {} as any,
+      "svc-mount",
+    ) as any;
+    fetchMock.mockResolvedValue(textResponse("ok"));
+    svc.configure({
+      url: "hkp-mount://remote/endpoint",
+      path: "/render",
+      method: "post",
+    });
+
+    svc.process({ midi: [144, 60, 100] });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls[0][0]).toBe("http://192.168.1.42:8892/render");
+  });
 });

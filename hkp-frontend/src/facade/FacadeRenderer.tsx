@@ -263,10 +263,10 @@ export default function FacadeRenderer({
         <FacadeBindingsProvider
           facade={draftFacade}
           boardContext={boardContext}
-          // Only with the board beside it: a binding points at the board, and
-          // a host with no view controls is showing the facade as an app. And
-          // only where the editor a badge opens can be opened.
-          badges={!!view?.editable && showFacade && showRuntime}
+          // Only while the editor is open: a badge selects its widget there,
+          // and with the editor closed the facade is being used, not built.
+          // `editorOpen` is never true where the facade cannot be edited.
+          badges={showFacade && showEditor}
         >
         <FacadeBoardActionsProvider boardContext={boardContext}>
         {/* Draws nothing: what these have to say arrives as a toast. */}

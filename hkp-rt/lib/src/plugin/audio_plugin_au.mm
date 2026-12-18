@@ -1,16 +1,26 @@
 // Audio Units through AUAudioUnit, hosting both v3 (app extensions) and v2
-// (system-bridged components). Adapted from Beatblocs' plugin_au.mm.
+// (system-bridged components), plus offscreen AppKit editor hosting, frame
+// capture, input injection, and parameter tree access for remote control.
 
 #include "./audio_plugin.h"
 
 #import <AVFAudio/AVFAudio.h>
+#import <AppKit/AppKit.h>
+#import <AudioToolbox/AUAudioUnitImplementation.h>
+#import <AudioToolbox/AUCocoaUIView.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreAudioKit/CoreAudioKit.h>
 #import <Foundation/Foundation.h>
 
+#include <objc/runtime.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace hkp::plugin {
@@ -74,6 +84,534 @@ struct BufferList
 {
   AudioBufferList list;
   AudioBuffer second;
+};
+
+// Runs `fn` synchronously on the main thread (inline if already on it).
+void runOnMain(void (^fn)(void))
+{
+  if ([NSThread isMainThread])
+  {
+    @autoreleasepool
+    {
+      fn();
+    }
+  }
+  else
+  {
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      @autoreleasepool
+      {
+        fn();
+      }
+    });
+  }
+}
+
+// Ensures NSApplication is initialized so AppKit windows, views, and events
+// work even inside a headless daemon or Catch2 test runner.
+void ensureAppKitInitialized()
+{
+  if (NSApp == nil)
+  {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [NSApp finishLaunching];
+  }
+}
+
+// Pumps pending AppKit events briefly when running outside an active [NSApp run]
+// loop (e.g. unit tests) so posted events actually reach views/controls.
+void pumpEventsIfNotRunning(double seconds = 0.01)
+{
+  if (![NSThread isMainThread])
+  {
+    return;
+  }
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, true);
+  if (![NSApp isRunning])
+  {
+    NSDate* until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    for (;;)
+    {
+      NSEvent* ev = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                       untilDate:until
+                                          inMode:NSDefaultRunLoopMode
+                                         dequeue:YES];
+      if (!ev)
+      {
+        break;
+      }
+      [NSApp sendEvent:ev];
+      until = [NSDate distantPast];
+    }
+    [NSApp updateWindows];
+  }
+}
+
+// Waits for `sem`, turning the main run loop if called on the main thread
+// (an AU completion handler may be dispatched there).
+bool waitSemaphore(dispatch_semaphore_t sem, double seconds)
+{
+  if (![NSThread isMainThread])
+  {
+    return dispatch_semaphore_wait(
+             sem,
+             dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC)))
+        == 0;
+  }
+  NSDate* until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  while (dispatch_semaphore_wait(sem, DISPATCH_TIME_NOW) != 0)
+  {
+    if ([until timeIntervalSinceNow] < 0)
+    {
+      return false;
+    }
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+  }
+  return true;
+}
+
+// A version 2 AU's custom Cocoa UI view via kAudioUnitProperty_CocoaUI.
+// Adapted from Beatblocs' plugin_au.mm.
+NSView* cocoaView(AudioUnit unit, NSSize size)
+{
+  UInt32 bytes = 0;
+  Boolean writable = false;
+  if (AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &bytes, &writable) != noErr
+      || bytes < sizeof(AudioUnitCocoaViewInfo))
+  {
+    return nil;
+  }
+  std::vector<uint8_t> buffer(bytes);
+  auto* info = reinterpret_cast<AudioUnitCocoaViewInfo*>(buffer.data());
+  if (AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, info, &bytes) != noErr)
+  {
+    return nil;
+  }
+  NSURL* location = (__bridge_transfer NSURL*)info->mCocoaAUViewBundleLocation;
+  const auto names = (bytes - sizeof(CFURLRef)) / sizeof(CFStringRef);
+  NSString* name = names > 0 ? (__bridge_transfer NSString*)info->mCocoaAUViewClass[0] : nil;
+  for (std::size_t i = 1; i < names; ++i)
+  {
+    CFRelease(info->mCocoaAUViewClass[i]);
+  }
+  Class factory = name ? [[NSBundle bundleWithURL:location] classNamed:name] : nil;
+  if (!factory || ![factory conformsToProtocol:@protocol(AUCocoaUIBase)])
+  {
+    return nil;
+  }
+  id<AUCocoaUIBase> made = [[factory alloc] init];
+  return [made uiViewForAudioUnit:unit withSize:size];
+}
+
+// Cached AUv3 view controller per AUAudioUnit instance (some AUv3s only return
+// a view controller once).
+const char kCachedControllerKey = 0;
+
+NSEventModifierFlags toModifierFlags(const UiInputEvent& ev)
+{
+  NSEventModifierFlags flags = 0;
+  if (ev.shift) flags |= NSEventModifierFlagShift;
+  if (ev.alt)   flags |= NSEventModifierFlagOption;
+  if (ev.ctrl)  flags |= NSEventModifierFlagControl;
+  if (ev.meta)  flags |= NSEventModifierFlagCommand;
+  return flags;
+}
+
+// Offscreen-hosted macOS Audio Unit editor window: renders snapshots via
+// cacheDisplayInRect (no Screen Recording permission required) and injects
+// AppKit pointer/scroll/keyboard events via [NSApp postEvent:].
+class AudioUnitRemoteEditor final : public RemotePluginEditor
+{
+public:
+  explicit AudioUnitRemoteEditor(AUAudioUnit* unit)
+    : m_unit(unit)
+  {
+    open();
+  }
+
+  ~AudioUnitRemoteEditor() override
+  {
+    close();
+  }
+
+  bool isOpen() const override
+  {
+    return m_open.load(std::memory_order_acquire);
+  }
+
+  std::pair<int, int> size() const override
+  {
+    return {
+      m_width.load(std::memory_order_acquire),
+      m_height.load(std::memory_order_acquire),
+    };
+  }
+
+  std::optional<UiFrame> captureFrame(const std::string& format, float quality) override
+  {
+    if (!isOpen())
+    {
+      return std::nullopt;
+    }
+
+    __block std::optional<UiFrame> result;
+    runOnMain(^{
+      if (!m_window || !m_view)
+      {
+        return;
+      }
+
+      pumpEventsIfNotRunning(0.002);
+
+      // Sync window size if an AUv2 view resized itself (e.g. plugin zoom button).
+      NSSize viewSize = m_view.frame.size;
+      if (viewSize.width >= 1 && viewSize.height >= 1)
+      {
+        const NSSize winSize = m_window.contentView.bounds.size;
+        if (std::fabs(viewSize.width - winSize.width) >= 1.0
+            || std::fabs(viewSize.height - winSize.height) >= 1.0)
+        {
+          [m_window setContentSize:viewSize];
+          m_view.frame = NSMakeRect(0, 0, viewSize.width, viewSize.height);
+          m_width.store(static_cast<int>(std::lround(viewSize.width)), std::memory_order_release);
+          m_height.store(static_cast<int>(std::lround(viewSize.height)), std::memory_order_release);
+        }
+      }
+
+      NSView* target = m_window.contentView;
+      [target layoutSubtreeIfNeeded];
+      const NSRect bounds = target.bounds;
+      if (bounds.size.width < 1 || bounds.size.height < 1)
+      {
+        return;
+      }
+
+      NSBitmapImageRep* rep = [target bitmapImageRepForCachingDisplayInRect:bounds];
+      if (!rep)
+      {
+        return;
+      }
+      // Clear to opaque dark background so transparent regions look clean in JPEG.
+      [NSGraphicsContext saveGraphicsState];
+      NSGraphicsContext* ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+      if (ctx)
+      {
+        [NSGraphicsContext setCurrentContext:ctx];
+        [[NSColor windowBackgroundColor] setFill];
+        NSRectFill(bounds);
+      }
+      [NSGraphicsContext restoreGraphicsState];
+
+      [target cacheDisplayInRect:bounds toBitmapImageRep:rep];
+
+      const bool wantPng = (format == "png");
+      NSData* encoded = nil;
+      if (wantPng)
+      {
+        encoded = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+      }
+      else
+      {
+        const float q = std::clamp(quality, 0.1f, 1.0f);
+        encoded = [rep representationUsingType:NSBitmapImageFileTypeJPEG
+                                    properties:@{NSImageCompressionFactor: @(q)}];
+      }
+      if (!encoded || encoded.length == 0)
+      {
+        return;
+      }
+
+      UiFrame frame;
+      frame.width = static_cast<int>(std::lround(bounds.size.width));
+      frame.height = static_cast<int>(std::lround(bounds.size.height));
+      frame.contentType = wantPng ? "image/png" : "image/jpeg";
+      const auto* bytes = static_cast<const uint8_t*>(encoded.bytes);
+      frame.bytes.assign(bytes, bytes + encoded.length);
+      result = std::move(frame);
+    });
+    return result;
+  }
+
+  bool sendInput(const UiInputEvent& ev) override
+  {
+    if (!isOpen())
+    {
+      return false;
+    }
+
+    const int h = m_height.load(std::memory_order_acquire);
+    const NSInteger winNum = m_windowNumber.load(std::memory_order_acquire);
+    if (h <= 0 || winNum <= 0)
+    {
+      return false;
+    }
+
+    const auto toWindowPoint = [h](double x, double y) -> NSPoint {
+      return NSMakePoint(x, static_cast<double>(h) - y);
+    };
+
+    const NSEventModifierFlags mods = toModifierFlags(ev);
+    const NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
+
+    // Note: [NSApp postEvent:atStart:NO] is thread-safe in AppKit and wakes up
+    // modal tracking loops (e.g. NSSlider / NSButton mouseDown tracking) without
+    // deadlocking the HTTP thread waiting on dispatch_sync(main_queue).
+    auto postMouse = [&](NSEventType type, double x, double y, int clicks, float pressure) {
+      const NSInteger evNum = ++m_eventNumber;
+      NSEvent* e = [NSEvent mouseEventWithType:type
+                                      location:toWindowPoint(x, y)
+                                 modifierFlags:mods
+                                     timestamp:ts
+                                  windowNumber:winNum
+                                       context:nil
+                                   eventNumber:evNum
+                                    clickCount:clicks
+                                      pressure:pressure];
+      if (e)
+      {
+        [NSApp postEvent:e atStart:NO];
+      }
+    };
+
+    if (ev.type == "mouseDown")
+    {
+      const bool right = (ev.button == 2);
+      m_buttonDown.store(right ? 2 : 1, std::memory_order_release);
+      postMouse(right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown,
+                ev.x, ev.y, std::max(1, ev.clickCount), 1.0f);
+    }
+    else if (ev.type == "mouseUp")
+    {
+      const bool right = (ev.button == 2) || (m_buttonDown.load(std::memory_order_acquire) == 2);
+      m_buttonDown.store(0, std::memory_order_release);
+      postMouse(right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp,
+                ev.x, ev.y, std::max(1, ev.clickCount), 0.0f);
+    }
+    else if (ev.type == "mouseMove")
+    {
+      const int down = m_buttonDown.load(std::memory_order_acquire);
+      const NSEventType type = down == 1 ? NSEventTypeLeftMouseDragged
+                             : down == 2 ? NSEventTypeRightMouseDragged
+                                         : NSEventTypeMouseMoved;
+      postMouse(type, ev.x, ev.y, 0, down > 0 ? 1.0f : 0.0f);
+    }
+    else if (ev.type == "click" || ev.type == "doubleClick")
+    {
+      const int clicks = (ev.type == "doubleClick") ? 2 : std::max(1, ev.clickCount);
+      postMouse(NSEventTypeLeftMouseDown, ev.x, ev.y, clicks, 1.0f);
+      postMouse(NSEventTypeLeftMouseUp, ev.x, ev.y, clicks, 0.0f);
+    }
+    else if (ev.type == "rightClick")
+    {
+      postMouse(NSEventTypeRightMouseDown, ev.x, ev.y, 1, 1.0f);
+      postMouse(NSEventTypeRightMouseUp, ev.x, ev.y, 1, 0.0f);
+    }
+    else if (ev.type == "drag")
+    {
+      postMouse(NSEventTypeLeftMouseDown, ev.x, ev.y, 1, 1.0f);
+      constexpr int steps = 6;
+      for (int s = 1; s <= steps; ++s)
+      {
+        const double t = static_cast<double>(s) / steps;
+        postMouse(NSEventTypeLeftMouseDragged,
+                  ev.x + (ev.x2 - ev.x) * t,
+                  ev.y + (ev.y2 - ev.y) * t,
+                  0, 1.0f);
+      }
+      postMouse(NSEventTypeLeftMouseUp, ev.x2, ev.y2, 1, 0.0f);
+    }
+    else if (ev.type == "scroll")
+    {
+      CGEventRef cg = CGEventCreateScrollWheelEvent(
+        nullptr,
+        kCGScrollEventUnitPixel,
+        2,
+        static_cast<int32_t>(std::lround(-ev.deltaY)),
+        static_cast<int32_t>(std::lround(-ev.deltaX)));
+      if (cg)
+      {
+        NSEvent* e = [NSEvent eventWithCGEvent:cg];
+        CFRelease(cg);
+        if (e)
+        {
+          // Dispatch directly to the hit-tested view on main thread.
+          const NSPoint pt = toWindowPoint(ev.x, ev.y);
+          dispatch_async(dispatch_get_main_queue(), ^{
+            if (m_window && m_window.contentView)
+            {
+              NSView* hit = [m_window.contentView hitTest:pt];
+              if (hit)
+              {
+                [hit scrollWheel:e];
+              }
+            }
+          });
+        }
+      }
+    }
+    else if (ev.type == "keyDown" || ev.type == "keyUp")
+    {
+      NSString* chars = [NSString stringWithUTF8String:ev.key.c_str()] ?: @"";
+      NSEvent* e = [NSEvent keyEventWithType:(ev.type == "keyDown" ? NSEventTypeKeyDown : NSEventTypeKeyUp)
+                                    location:NSZeroPoint
+                               modifierFlags:mods
+                                   timestamp:ts
+                                windowNumber:winNum
+                                     context:nil
+                                  characters:chars
+                 charactersIgnoringModifiers:chars
+                                   isARepeat:NO
+                                     keyCode:ev.keyCode];
+      if (e)
+      {
+        [NSApp postEvent:e atStart:NO];
+      }
+    }
+    else
+    {
+      return false;
+    }
+
+    // In unit tests (no [NSApp run] loop on thread 0), pump posted events inline.
+    if ([NSThread isMainThread])
+    {
+      pumpEventsIfNotRunning(0.01);
+    }
+    return true;
+  }
+
+  void close() override
+  {
+    if (!m_open.exchange(false, std::memory_order_acq_rel))
+    {
+      return;
+    }
+    m_windowNumber.store(0, std::memory_order_release);
+    runOnMain(^{
+      if (m_view)
+      {
+        [m_view removeFromSuperview];
+        m_view = nil;
+      }
+      m_controller = nil;
+      if (m_window)
+      {
+        [m_window orderOut:nil];
+        [m_window close];
+        m_window = nil;
+      }
+    });
+  }
+
+private:
+  void open()
+  {
+    runOnMain(^{
+      ensureAppKitInitialized();
+
+      NSView* view = nil;
+      NSViewController* controller = nil;
+      NSSize initialSize = NSMakeSize(480, 320);
+
+      if ([m_unit isKindOfClass:[AUAudioUnitV2Bridge class]])
+      {
+        AudioUnit au = static_cast<AUAudioUnitV2Bridge*>(m_unit).audioUnit;
+        view = cocoaView(au, initialSize);
+        if (!view)
+        {
+          if (@available(macOS 11.0, *))
+          {
+            view = [[AUGenericView alloc] initWithAudioUnit:au
+                                               displayFlags:AUViewTitleDisplayFlag | AUViewPropertiesDisplayFlag | AUViewParametersDisplayFlag];
+          }
+        }
+      }
+      else
+      {
+        __block NSViewController* fetched = nil;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        AUAudioUnit* unit = m_unit;
+        [m_unit requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
+          fetched = vc;
+          dispatch_semaphore_signal(done);
+        }];
+        if (waitSemaphore(done, 10.0))
+        {
+          if (fetched)
+          {
+            objc_setAssociatedObject(unit, &kCachedControllerKey, fetched, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          }
+          else
+          {
+            fetched = objc_getAssociatedObject(unit, &kCachedControllerKey);
+          }
+          controller = fetched;
+          view = controller.view;
+        }
+      }
+
+      if (!view)
+      {
+        NSTextField* label = [NSTextField labelWithString:@"This Audio Unit provides no custom UI."];
+        label.alignment = NSTextAlignmentCenter;
+        view = label;
+        initialSize = NSMakeSize(360, 80);
+      }
+
+      NSSize size = controller ? controller.preferredContentSize : NSZeroSize;
+      if (size.width < 1 || size.height < 1)
+      {
+        size = view.frame.size;
+      }
+      if (size.width < 1 || size.height < 1)
+      {
+        size = view.fittingSize;
+      }
+      if (size.width < 1 || size.height < 1)
+      {
+        size = initialSize;
+      }
+
+      // Position off-screen so the backing store & CALayer tree stay active
+      // without showing a window on the host's display or stealing focus.
+      const NSRect frame = NSMakeRect(-16000, -16000, size.width, size.height);
+      m_window = [[NSWindow alloc] initWithContentRect:frame
+                                             styleMask:NSWindowStyleMaskBorderless
+                                               backing:NSBackingStoreBuffered
+                                                 defer:NO];
+      m_window.releasedWhenClosed = NO;
+      m_window.opaque = YES;
+      m_window.backgroundColor = [NSColor windowBackgroundColor];
+      m_window.ignoresMouseEvents = NO;
+      m_window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle;
+
+      view.frame = NSMakeRect(0, 0, size.width, size.height);
+      view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      [m_window.contentView addSubview:view];
+      [m_window orderBack:nil];
+      [m_window.contentView layoutSubtreeIfNeeded];
+
+      m_controller = controller;
+      m_view = view;
+      m_width.store(static_cast<int>(std::lround(size.width)), std::memory_order_release);
+      m_height.store(static_cast<int>(std::lround(size.height)), std::memory_order_release);
+      m_windowNumber.store(m_window.windowNumber, std::memory_order_release);
+      m_open.store(true, std::memory_order_release);
+      pumpEventsIfNotRunning(0.01);
+    });
+  }
+
+  AUAudioUnit* m_unit = nil;
+  NSWindow* m_window = nil;
+  NSView* m_view = nil;
+  NSViewController* m_controller = nil;
+  std::atomic<bool> m_open{false};
+  std::atomic<int> m_width{0};
+  std::atomic<int> m_height{0};
+  std::atomic<NSInteger> m_windowNumber{0};
+  std::atomic<int> m_buttonDown{0};
+  std::atomic<NSInteger> m_eventNumber{1};
 };
 
 class AudioUnitPlugin final : public AudioPlugin
@@ -204,6 +742,7 @@ public:
 
   ~AudioUnitPlugin() override
   {
+    closeEditor();
     [m_unit deallocateRenderResources];
     m_unit.musicalContextBlock = nil;
     m_unit.transportStateBlock = nil;
@@ -260,6 +799,84 @@ public:
   int latency() override
   {
     return static_cast<int>(std::lround(m_unit.latency * m_sampleRate));
+  }
+
+  std::vector<ParameterInfo> parameters() override
+  {
+    std::vector<ParameterInfo> out;
+    @autoreleasepool
+    {
+      AUParameterTree* tree = m_unit.parameterTree;
+      if (!tree)
+      {
+        return out;
+      }
+      for (AUParameter* param in tree.allParameters)
+      {
+        ParameterInfo info;
+        info.address    = param.address;
+        info.identifier = utf8(param.identifier);
+        info.name       = utf8(param.displayName);
+        info.value      = param.value;
+        info.minValue   = param.minValue;
+        info.maxValue   = param.maxValue;
+        info.unit       = utf8(param.unitName);
+        if (param.valueStrings)
+        {
+          for (NSString* s in param.valueStrings)
+          {
+            info.valueStrings.push_back(utf8(s));
+          }
+        }
+        out.push_back(std::move(info));
+      }
+    }
+    return out;
+  }
+
+  bool setParameter(uint64_t address, float value) override
+  {
+    @autoreleasepool
+    {
+      AUParameterTree* tree = m_unit.parameterTree;
+      if (!tree)
+      {
+        return false;
+      }
+      AUParameter* param = [tree parameterWithAddress:static_cast<AUParameterAddress>(address)];
+      if (!param)
+      {
+        return false;
+      }
+      const float clamped = std::clamp(value, param.minValue, param.maxValue);
+      param.value = clamped;
+      return true;
+    }
+  }
+
+  bool hasEditor() override { return true; }
+
+  std::shared_ptr<RemotePluginEditor> openEditor() override
+  {
+    std::lock_guard<std::mutex> lock(m_editorMutex);
+    if (!m_editor || !m_editor->isOpen())
+    {
+      m_editor = std::make_shared<AudioUnitRemoteEditor>(m_unit);
+    }
+    return m_editor;
+  }
+
+  void closeEditor() override
+  {
+    std::shared_ptr<AudioUnitRemoteEditor> ed;
+    {
+      std::lock_guard<std::mutex> lock(m_editorMutex);
+      ed = std::move(m_editor);
+    }
+    if (ed)
+    {
+      ed->close();
+    }
   }
 
 protected:
@@ -368,30 +985,10 @@ private:
   std::vector<float> m_inL, m_inR, m_outL, m_outR;
   Transport m_transport;
   double m_sampleTime = 0.0;
-};
 
-// Waits for `sem`, turning the main run loop if called on the main thread
-// (an AU completion handler may be dispatched there).
-bool waitSemaphore(dispatch_semaphore_t sem, double seconds)
-{
-  if (![NSThread isMainThread])
-  {
-    return dispatch_semaphore_wait(
-             sem,
-             dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC)))
-        == 0;
-  }
-  NSDate* until = [NSDate dateWithTimeIntervalSinceNow:seconds];
-  while (dispatch_semaphore_wait(sem, DISPATCH_TIME_NOW) != 0)
-  {
-    if ([until timeIntervalSinceNow] < 0)
-    {
-      return false;
-    }
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
-  }
-  return true;
-}
+  std::mutex m_editorMutex;
+  std::shared_ptr<AudioUnitRemoteEditor> m_editor;
+};
 
 } // namespace
 
@@ -461,6 +1058,55 @@ AudioPluginPtr loadAudioUnit(const PluginInfo& info, double sampleRate, int maxF
     }
     return std::make_shared<AudioUnitPlugin>(info, sampleRate, maxFrames, offline, unit);
   }
+}
+
+void runMacMainUiLoop(std::function<void()> serverBody)
+{
+  @autoreleasepool
+  {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [NSApp finishLaunching];
+
+    std::thread serverThread([body = std::move(serverBody)]() {
+      if (body)
+      {
+        body();
+      }
+      stopMacMainUiLoop();
+    });
+
+    [NSApp run];
+
+    if (serverThread.joinable())
+    {
+      serverThread.join();
+    }
+  }
+}
+
+void stopMacMainUiLoop()
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (NSApp)
+    {
+      [NSApp stop:nil];
+      // Post a no-op event so [NSApp run] wakes up immediately and returns.
+      NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+      if (wake)
+      {
+        [NSApp postEvent:wake atStart:YES];
+      }
+    }
+  });
 }
 
 } // namespace detail

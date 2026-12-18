@@ -306,7 +306,18 @@ Instrument::Instrument(const std::string& instanceId)
 {
 }
 
-Instrument::~Instrument() = default;
+Instrument::~Instrument()
+{
+  plugin::AudioPluginPtr plugin;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    plugin = std::move(m_plugin);
+  }
+  if (plugin)
+  {
+    plugin->closeEditor();
+  }
+}
 
 void Instrument::ensureScannedLocked() const
 {
@@ -366,6 +377,10 @@ bool Instrument::applyTransportJsonLocked(const json& t)
 
 bool Instrument::reloadPluginLocked()
 {
+  if (m_plugin)
+  {
+    m_plugin->closeEditor();
+  }
   m_plugin.reset();
   m_error.clear();
 
@@ -629,6 +644,7 @@ json Instrument::getState() const
     {"pluginName", m_plugin ? m_plugin->info().name : std::string()},
     {"pluginVendor", m_plugin ? m_plugin->info().vendor : std::string()},
     {"loaded", m_plugin != nullptr},
+    {"hasEditor", m_plugin ? m_plugin->hasEditor() : false},
     {"sampleRate", m_sampleRate},
     {"blockSize", m_blockSize},
     {"channels", m_channels},
@@ -652,8 +668,255 @@ Data Instrument::failLocked(const std::string& message)
   return Data(json{{"error", m_error}});
 }
 
+std::optional<Data> Instrument::handleUiRequest(const json& envelope)
+{
+  if (!isHttpRequestEnvelope(envelope))
+  {
+    return std::nullopt;
+  }
+  const auto& meta = envelope["meta"];
+  if (!meta.contains("path") || !meta["path"].is_string())
+  {
+    return std::nullopt;
+  }
+  const std::string path = meta["path"].get<std::string>();
+  const bool isUiInfo   = pathEndsWith(path, "/ui") || pathEndsWith(path, "/ui/info");
+  const bool isUiFrame  = pathEndsWith(path, "/ui/frame");
+  const bool isUiInput  = pathEndsWith(path, "/ui/input");
+  const bool isUiParams = pathEndsWith(path, "/ui/parameters");
+  const bool isUiParam  = pathEndsWith(path, "/ui/parameter");
+  const bool isUiClose  = pathEndsWith(path, "/ui/close");
+
+  if (!isUiInfo && !isUiFrame && !isUiInput && !isUiParams && !isUiParam && !isUiClose)
+  {
+    return std::nullopt;
+  }
+
+  // Acquire the plugin shared_ptr under lock, then release m_mutex so UI
+  // capture / AppKit dispatch never blocks concurrent audio block rendering.
+  plugin::AudioPluginPtr plugin;
+  std::string err;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_plugin && !m_pluginId.empty())
+    {
+      reloadPluginLocked();
+    }
+    plugin = m_plugin;
+    err = m_error;
+  }
+  if (!plugin)
+  {
+    return Data(json{
+      {"meta", {{"status", 503}, {"contentType", "application/json"}}},
+      {"body", {{"error", err.empty() ? "instrument: no plugin loaded" : err}}},
+    });
+  }
+
+  const json query = (meta.contains("query") && meta["query"].is_object()) ? meta["query"] : json::object();
+  const json body  = envelope.contains("body") ? envelope["body"] : json(nullptr);
+
+  if (isUiClose)
+  {
+    plugin->closeEditor();
+    return Data(json{{"ok", true}, {"open", false}});
+  }
+
+  if (isUiParams)
+  {
+    json params = json::array();
+    for (const auto& p : plugin->parameters())
+    {
+      params.push_back(plugin::toJson(p));
+    }
+    return Data(json{{"parameters", params}});
+  }
+
+  if (isUiParam)
+  {
+    uint64_t address = 0;
+    bool hasAddress = false;
+    double value = 0.0;
+    bool hasValue = false;
+
+    const auto readAddress = [](const json& v, uint64_t& out) -> bool {
+      if (v.is_number_unsigned())
+      {
+        out = v.get<uint64_t>();
+        return true;
+      }
+      if (v.is_number_integer() && v.get<int64_t>() >= 0)
+      {
+        out = static_cast<uint64_t>(v.get<int64_t>());
+        return true;
+      }
+      if (v.is_string())
+      {
+        try
+        {
+          out = std::stoull(v.get<std::string>());
+          return true;
+        }
+        catch (...) {}
+      }
+      return false;
+    };
+
+    if (body.is_object())
+    {
+      if (body.contains("address")) hasAddress = readAddress(body["address"], address);
+      if (body.contains("value"))   hasValue   = parseDoubleParam(body["value"], value);
+    }
+    if (!hasAddress && query.contains("address")) hasAddress = readAddress(query["address"], address);
+    if (!hasValue && query.contains("value"))     hasValue   = parseDoubleParam(query["value"], value);
+
+    if (!hasAddress || !hasValue)
+    {
+      return Data(json{
+        {"meta", {{"status", 400}, {"contentType", "application/json"}}},
+        {"body", {{"error", "parameter update requires numeric 'address' and 'value'"}}},
+      });
+    }
+    const bool ok = plugin->setParameter(address, static_cast<float>(value));
+    return Data(json{
+      {"ok", ok},
+      {"address", std::to_string(address)},
+      {"value", value},
+    });
+  }
+
+  if (!plugin->hasEditor())
+  {
+    return Data(json{
+      {"meta", {{"status", 404}, {"contentType", "application/json"}}},
+      {"body", {{"error", "plugin has no editor UI"}}},
+    });
+  }
+
+  auto editor = plugin->openEditor();
+  if (!editor || !editor->isOpen())
+  {
+    return Data(json{
+      {"meta", {{"status", 500}, {"contentType", "application/json"}}},
+      {"body", {{"error", "failed to open plugin editor UI"}}},
+    });
+  }
+
+  if (isUiInfo)
+  {
+    const auto [w, h] = editor->size();
+    json params = json::array();
+    for (const auto& p : plugin->parameters())
+    {
+      params.push_back(plugin::toJson(p));
+    }
+    return Data(json{
+      {"hasEditor", true},
+      {"open", editor->isOpen()},
+      {"width", w},
+      {"height", h},
+      {"pluginId", plugin->info().ref.id},
+      {"pluginName", plugin->info().name},
+      {"pluginVendor", plugin->info().vendor},
+      {"parameters", params},
+    });
+  }
+
+  if (isUiFrame)
+  {
+    std::string format = "jpeg";
+    if (query.contains("format") && query["format"].is_string())
+    {
+      const auto f = query["format"].get<std::string>();
+      if (f == "png" || f == "jpeg" || f == "jpg")
+      {
+        format = (f == "jpg") ? "jpeg" : f;
+      }
+    }
+    double quality = 0.8;
+    if (query.contains("quality"))
+    {
+      parseDoubleParam(query["quality"], quality);
+    }
+
+    auto frame = editor->captureFrame(format, static_cast<float>(quality));
+    if (!frame || frame->bytes.empty())
+    {
+      return Data(json{
+        {"meta", {{"status", 500}, {"contentType", "application/json"}}},
+        {"body", {{"error", "failed to capture plugin UI frame"}}},
+      });
+    }
+
+    MixedData answer;
+    answer.meta = json{
+      {"status", 200},
+      {"contentType", frame->contentType},
+      {"headers", {
+        {"cache-control", "no-store"},
+        {"access-control-expose-headers", "X-UI-Width, X-UI-Height"},
+        {"x-ui-width", std::to_string(frame->width)},
+        {"x-ui-height", std::to_string(frame->height)},
+      }},
+    };
+    answer.binary = std::move(frame->bytes);
+    return Data(std::move(answer));
+  }
+
+  // POST /ui/input
+  std::vector<plugin::UiInputEvent> inputEvents;
+  if (body.is_array())
+  {
+    for (const auto& item : body)
+    {
+      if (auto ev = plugin::uiInputEventFromJson(item))
+      {
+        inputEvents.push_back(std::move(*ev));
+      }
+    }
+  }
+  else if (auto ev = plugin::uiInputEventFromJson(body))
+  {
+    inputEvents.push_back(std::move(*ev));
+  }
+
+  if (inputEvents.empty())
+  {
+    return Data(json{
+      {"meta", {{"status", 400}, {"contentType", "application/json"}}},
+      {"body", {{"error", "invalid UI input event payload"}}},
+    });
+  }
+
+  int dispatched = 0;
+  for (const auto& ev : inputEvents)
+  {
+    if (editor->sendInput(ev))
+    {
+      ++dispatched;
+    }
+  }
+  const auto [w, h] = editor->size();
+  return Data(json{
+    {"ok", dispatched > 0},
+    {"dispatched", dispatched},
+    {"width", w},
+    {"height", h},
+  });
+}
+
 Data Instrument::process(Data data)
 {
+  // Handle /ui/* HTTP requests before acquiring the audio render mutex so UI
+  // capture and event injection never stall audio block rendering.
+  if (auto j = getJSONFromData(data); j && isHttpRequestEnvelope(*j))
+  {
+    if (auto uiResponse = handleUiRequest(*j))
+    {
+      return *uiResponse;
+    }
+  }
+
   std::lock_guard<std::mutex> lock(m_mutex);
 
   if (!m_plugin)

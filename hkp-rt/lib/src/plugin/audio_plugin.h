@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -58,6 +60,65 @@ struct Transport
   int denominator = 4;
 };
 
+// One inspectable / controllable plugin parameter.
+struct ParameterInfo
+{
+  uint64_t address = 0;
+  std::string identifier;
+  std::string name;
+  float value = 0.0f;
+  float minValue = 0.0f;
+  float maxValue = 1.0f;
+  std::string unit;
+  std::vector<std::string> valueStrings;
+};
+
+// An encoded snapshot of a hosted plugin's editor UI.
+struct UiFrame
+{
+  int width = 0;
+  int height = 0;
+  std::string contentType; // "image/jpeg" or "image/png"
+  std::vector<uint8_t> bytes;
+};
+
+// A remote UI pointer, scroll, or keyboard event in top-left editor coordinates.
+struct UiInputEvent
+{
+  // "mouseDown" | "mouseUp" | "mouseMove" | "click" | "doubleClick" |
+  // "rightClick" | "drag" | "scroll" | "keyDown" | "keyUp"
+  std::string type;
+  double x = 0.0;
+  double y = 0.0;
+  double x2 = 0.0;
+  double y2 = 0.0;
+  int button = 0;      // 0 = left, 1 = middle, 2 = right
+  int clickCount = 1;
+  double deltaX = 0.0;
+  double deltaY = 0.0;
+  std::string key;
+  uint16_t keyCode = 0;
+  bool shift = false;
+  bool alt = false;
+  bool ctrl = false;
+  bool meta = false;
+};
+
+// An offscreen-hosted plugin UI that captures image frames and accepts
+// injected pointer/scroll/keyboard events for remote control.
+class RemotePluginEditor
+{
+public:
+  virtual ~RemotePluginEditor() = default;
+
+  virtual bool isOpen() const = 0;
+  virtual std::pair<int, int> size() const = 0;
+  virtual std::optional<UiFrame> captureFrame(const std::string& format = "jpeg",
+                                              float quality = 0.8f) = 0;
+  virtual bool sendInput(const UiInputEvent& event) = 0;
+  virtual void close() = 0;
+};
+
 // Splits a raw MIDI byte stream (1/2/3-byte channel/system messages, running
 // status, real-time bytes, and SysEx 0xF0..0xF7) into individual messages.
 std::vector<RawMidiEvent> parseRawMidiBytes(const uint8_t* data, std::size_t size, int frame = 0);
@@ -96,6 +157,15 @@ public:
   // Reported processing latency in frames.
   virtual int latency() = 0;
 
+  // Parameter inspection & direct control.
+  virtual std::vector<ParameterInfo> parameters() { return {}; }
+  virtual bool setParameter(uint64_t /*address*/, float /*value*/) { return false; }
+
+  // Remote offscreen UI hosting.
+  virtual bool hasEditor() { return false; }
+  virtual std::shared_ptr<RemotePluginEditor> openEditor() { return nullptr; }
+  virtual void closeEditor() {}
+
 protected:
   AudioPlugin(PluginInfo info, double sampleRate, int maxFrames);
 
@@ -130,12 +200,22 @@ AudioPluginPtr loadPlugin(const PluginInfo& info,
                           bool offline = false);
 
 nlohmann::json toJson(const PluginInfo& info);
+nlohmann::json toJson(const ParameterInfo& param);
 std::optional<PluginInfo> pluginInfoFromJson(const nlohmann::json& j);
+std::optional<UiInputEvent> uiInputEventFromJson(const nlohmann::json& j);
+
+// On macOS standalone servers, runs the AppKit main run loop on thread 0 so
+// Audio Unit plugin editors can attach, render, and receive events while
+// `serverBody` runs on a worker thread. Call `stopMainUiLoop()` to exit.
+void runMainUiLoop(std::function<void()> serverBody);
+void stopMainUiLoop();
 
 namespace detail {
 #if HKP_AU_PLUGINS_ENABLED
 std::vector<PluginInfo> scanAudioUnits(bool instrumentsOnly);
 AudioPluginPtr loadAudioUnit(const PluginInfo& info, double sampleRate, int maxFrames, bool offline);
+void runMacMainUiLoop(std::function<void()> serverBody);
+void stopMacMainUiLoop();
 #endif
 } // namespace detail
 

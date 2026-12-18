@@ -199,7 +199,12 @@ if(_HKP_MP4_TO_WAV)
 endif()
 
 if(_HKP_AU_PLUGINS)
-  target_link_libraries(${PROJECT_NAME} PUBLIC "-framework AVFAudio" "-framework Foundation")
+  target_link_libraries(${PROJECT_NAME} PUBLIC
+    "-framework AVFAudio"
+    "-framework AppKit"
+    "-framework CoreAudioKit"
+    "-framework Foundation"
+  )
 endif()
 
 target_include_directories(${PROJECT_NAME}

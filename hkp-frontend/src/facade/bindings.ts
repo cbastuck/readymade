@@ -98,6 +98,10 @@ const DISCOVERY: Record<FacadeWidget["type"], "by-shape" | SurfaceBindings> = {
   calendar: "by-shape",
   swimlane: "by-shape",
   canvas: (service) => [{ role: "shows", service, surface: true }],
+  "remote-plugin-ui": (service) => [
+    { role: "sends", service, verb: "surface" },
+    { role: "shows", service, surface: true },
+  ],
   detect: (service) => [{ role: "shows", service, surface: true }],
   camera: (service) => [{ role: "sends", service, verb: "surface" }],
   "xy-pad": (service) => [

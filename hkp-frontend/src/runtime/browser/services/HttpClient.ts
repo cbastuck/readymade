@@ -279,14 +279,20 @@ class HttpClient extends ServiceBase<State> {
     path = this.state.path,
     url = this.state.url,
   ): string | null {
+    const coordinator = (this.app as any).coordinator;
     const mount = this.state.__hkpMount;
     if (mount) {
-      return parseMountRef(mount)
-        ? null
-        : this.withQuery(this.join(mount, path));
+      const resolved = parseMountRef(mount)
+        ? (coordinator?.resolveMountUrl?.(mount) ?? null)
+        : mount;
+      return resolved ? this.withQuery(this.join(resolved, path)) : null;
     }
-    if (!url || parseMountRef(url)) {
+    if (!url) {
       return null;
+    }
+    if (parseMountRef(url)) {
+      const resolved = coordinator?.resolveMountUrl?.(url) ?? null;
+      return resolved ? this.withQuery(this.join(resolved, path)) : null;
     }
     return this.withQuery(url);
   }

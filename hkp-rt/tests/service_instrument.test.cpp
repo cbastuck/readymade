@@ -417,4 +417,138 @@ TEST_CASE("http-server-subservices serves a remote instrument over HTTP with raw
   server->configure(Data(json{{"bypass", true}}));
 }
 
+// ──────────────────────────────────────────────────────────────────────────────
+// Step 3: Remote plugin UI over HTTP (/ui, /ui/frame, /ui/input, /ui/parameters)
+// ──────────────────────────────────────────────────────────────────────────────
+
+TEST_CASE("instrument exposes remote plugin UI frames, input injection, and parameters over HTTP",
+          "[instrument][au][http][ui]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  nested_fixture::NestedHost host;
+  auto inst = std::make_shared<Instrument>("inst");
+  host.instances["inst"] = inst;
+  auto server = std::make_shared<HttpServerSubservices>("remote-inst-ui-http");
+  host.addService(server);
+
+  server->configure(Data(json{
+    {"port", 0},
+    {"bypass", false},
+    {"onRequest", json::array({
+      json{
+        {"instanceId", "inst"},
+        {"serviceId", "instrument"},
+        {"state", {
+          {"pluginFormat", "au"},
+          {"pluginId", kAppleDlsId},
+          {"sampleRate", 44100},
+          {"blockSize", 512},
+          {"channels", 2},
+        }},
+      },
+    })},
+  }));
+
+  const auto state = server->getState();
+  REQUIRE(state["status"] == "online");
+  const unsigned short port = state["port"].get<unsigned short>();
+  REQUIRE(port > 0);
+
+  // Note: Catch2 runs on thread 0 without an active [NSApp run] loop, so we
+  // exercise the editor open/capture/input directly on the main thread via
+  // Instrument::process() (the exact same code path HTTP requests invoke), and
+  // verify parameter + close + HTTP serialization over TCP.
+  //
+  // 1. Open editor & inspect info on main thread (mirrors GET /ui).
+  auto infoRes = inst->process(Data(json{
+    {"meta", {{"method", "GET"}, {"path", "/ui"}, {"query", json::object()}}},
+  }));
+  auto infoJson = getJSONFromData(infoRes);
+  REQUIRE(infoJson);
+  REQUIRE((*infoJson)["hasEditor"] == true);
+  REQUIRE((*infoJson)["open"] == true);
+  REQUIRE((*infoJson)["width"].get<int>() > 0);
+  REQUIRE((*infoJson)["height"].get<int>() > 0);
+  REQUIRE((*infoJson)["parameters"].is_array());
+
+  // 2. Capture PNG frame (mirrors GET /ui/frame?format=png).
+  auto pngRes = inst->process(Data(json{
+    {"meta", {{"method", "GET"}, {"path", "/ui/frame"}, {"query", {{"format", "png"}}}}},
+  }));
+  auto pngMixed = getMixedDataFromData(pngRes);
+  REQUIRE(pngMixed);
+  REQUIRE(pngMixed->meta["status"] == 200);
+  REQUIRE(pngMixed->meta["contentType"] == "image/png");
+  REQUIRE(pngMixed->binary.size() > 8);
+  REQUIRE(pngMixed->binary[0] == 0x89);
+  REQUIRE(pngMixed->binary[1] == 0x50); // 'P'
+  REQUIRE(pngMixed->binary[2] == 0x4E); // 'N'
+  REQUIRE(pngMixed->binary[3] == 0x47); // 'G'
+
+  // 3. Capture JPEG frame (mirrors GET /ui/frame?format=jpeg&quality=0.8).
+  auto jpgRes = inst->process(Data(json{
+    {"meta", {{"method", "GET"}, {"path", "/ui/frame"}, {"query", {{"format", "jpeg"}, {"quality", "0.8"}}}}},
+  }));
+  auto jpgMixed = getMixedDataFromData(jpgRes);
+  REQUIRE(jpgMixed);
+  REQUIRE(jpgMixed->meta["status"] == 200);
+  REQUIRE(jpgMixed->meta["contentType"] == "image/jpeg");
+  REQUIRE(jpgMixed->binary.size() > 3);
+  REQUIRE(jpgMixed->binary[0] == 0xFF);
+  REQUIRE(jpgMixed->binary[1] == 0xD8);
+  REQUIRE(jpgMixed->binary[2] == 0xFF);
+
+  // 4. Inject mouse click, drag, scroll, and key events (mirrors POST /ui/input).
+  auto inputRes = inst->process(Data(json{
+    {"meta", {{"method", "POST"}, {"path", "/ui/input"}, {"query", json::object()}}},
+    {"body", json::array({
+      json{{"type", "click"}, {"x", 40}, {"y", 40}},
+      json{{"type", "drag"}, {"x", 40}, {"y", 40}, {"x2", 80}, {"y2", 40}},
+      json{{"type", "scroll"}, {"x", 40}, {"y", 40}, {"deltaX", 0}, {"deltaY", -10}},
+      json{{"type", "keyDown"}, {"key", "a"}, {"keyCode", 0}},
+      json{{"type", "keyUp"}, {"key", "a"}, {"keyCode", 0}},
+    })},
+  }));
+  auto inputJson = getJSONFromData(inputRes);
+  REQUIRE(inputJson);
+  REQUIRE((*inputJson)["ok"] == true);
+  REQUIRE((*inputJson)["dispatched"] == 5);
+
+  // 5. Read & update real AU parameters over live TCP HTTP (/ui/parameters, /ui/parameter).
+  const auto paramsReply = sendHttpRequest(port, "GET", "/ui/parameters", "", "");
+  REQUIRE(paramsReply.status == 200);
+  const auto paramsJson = json::parse(paramsReply.body);
+  REQUIRE(paramsJson["parameters"].is_array());
+  if (!paramsJson["parameters"].empty())
+  {
+    const auto& first = paramsJson["parameters"][0];
+    const std::string addr = first["address"].get<std::string>();
+    const double minV = first["min"].get<double>();
+    const double maxV = first["max"].get<double>();
+    const double target = minV + 0.5 * (maxV - minV);
+
+    const auto setReply = sendHttpRequest(
+      port, "POST", "/ui/parameter", "application/json",
+      json{{"address", addr}, {"value", target}}.dump());
+    REQUIRE(setReply.status == 200);
+    const auto setJson = json::parse(setReply.body);
+    REQUIRE(setJson["ok"] == true);
+  }
+
+  // 6. Close editor cleanly.
+  auto closeRes = inst->process(Data(json{
+    {"meta", {{"method", "POST"}, {"path", "/ui/close"}, {"query", json::object()}}},
+  }));
+  auto closeJson = getJSONFromData(closeRes);
+  REQUIRE(closeJson);
+  REQUIRE((*closeJson)["ok"] == true);
+  REQUIRE((*closeJson)["open"] == false);
+
+  server->configure(Data(json{{"bypass", true}}));
+}
+
 #endif // HKP_AU_PLUGINS_ENABLED

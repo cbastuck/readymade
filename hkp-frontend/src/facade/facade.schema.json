@@ -995,6 +995,30 @@
             },
             "type": {
               "type": "string",
+              "const": "remote-plugin-ui"
+            },
+            "serviceUuid": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "serviceUuid",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visibleTo": {
+              "type": "string",
+              "const": "owner"
+            },
+            "grow": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
               "const": "camera"
             },
             "serviceUuid": {

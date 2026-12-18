@@ -26,10 +26,11 @@ import { FacadeDescriptor } from "./types";
  * bring another widget into view.
  *
  * Available wherever a facade is rendered, for the facade editor to use too.
- * The badges are drawn only while the facade and the board's runtimes are on
- * screen together (`badges`), which is the one view where a badge has
- * somewhere to point at a glance: the fullscreen facade is an app, and a
- * member's view holds no board.
+ * The badges are drawn only while the facade editor is open (`badges`),
+ * whether or not the board is beside the facade: a badge selects its widget
+ * in the editor, and with the editor closed the facade is being used rather
+ * than built. A deployed board and a member's view have no editor, so no
+ * badges.
  *
  * The board's shape — what tells a nested service from a missing one — is read
  * once for the whole facade rather than per widget, and only once an overlay
@@ -37,7 +38,7 @@ import { FacadeDescriptor } from "./types";
  * overlay opening reads it again, since a pipeline built since changes it.
  */
 export type FacadeBindingsApi = {
-  /** Whether badges are drawn on the widgets and the divider. */
+  /** Whether badges are drawn on the widgets. */
   badges: boolean;
   index: FacadeBindings;
   locate: (address: string) => ServiceLocation;

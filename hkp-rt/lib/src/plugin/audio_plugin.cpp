@@ -292,6 +292,24 @@ nlohmann::json toJson(const PluginInfo& info)
   };
 }
 
+nlohmann::json toJson(const ParameterInfo& param)
+{
+  nlohmann::json j{
+    {"address", std::to_string(param.address)},
+    {"identifier", param.identifier},
+    {"name", param.name},
+    {"value", param.value},
+    {"min", param.minValue},
+    {"max", param.maxValue},
+    {"unit", param.unit},
+  };
+  if (!param.valueStrings.empty())
+  {
+    j["strings"] = param.valueStrings;
+  }
+  return j;
+}
+
 std::optional<PluginInfo> pluginInfoFromJson(const nlohmann::json& j)
 {
   if (!j.is_object())
@@ -312,6 +330,57 @@ std::optional<PluginInfo> pluginInfoFromJson(const nlohmann::json& j)
   info.instrument = j.value("instrument", false);
   info.path = j.value("path", std::string());
   return info;
+}
+
+std::optional<UiInputEvent> uiInputEventFromJson(const nlohmann::json& j)
+{
+  if (!j.is_object() || !j.contains("type") || !j["type"].is_string())
+  {
+    return std::nullopt;
+  }
+  UiInputEvent ev;
+  ev.type = j["type"].get<std::string>();
+  if (j.contains("x") && j["x"].is_number()) ev.x = j["x"].get<double>();
+  if (j.contains("y") && j["y"].is_number()) ev.y = j["y"].get<double>();
+  if (j.contains("x2") && j["x2"].is_number()) ev.x2 = j["x2"].get<double>();
+  if (j.contains("y2") && j["y2"].is_number()) ev.y2 = j["y2"].get<double>();
+  if (j.contains("button") && j["button"].is_number_integer()) ev.button = j["button"].get<int>();
+  if (j.contains("clickCount") && j["clickCount"].is_number_integer()) ev.clickCount = j["clickCount"].get<int>();
+  if (j.contains("deltaX") && j["deltaX"].is_number()) ev.deltaX = j["deltaX"].get<double>();
+  if (j.contains("deltaY") && j["deltaY"].is_number()) ev.deltaY = j["deltaY"].get<double>();
+  if (j.contains("key") && j["key"].is_string()) ev.key = j["key"].get<std::string>();
+  if (j.contains("keyCode") && j["keyCode"].is_number_integer())
+  {
+    ev.keyCode = static_cast<uint16_t>(j["keyCode"].get<int>());
+  }
+  if (j.contains("modifiers") && j["modifiers"].is_object())
+  {
+    const auto& m = j["modifiers"];
+    ev.shift = m.value("shift", false);
+    ev.alt   = m.value("alt", false);
+    ev.ctrl  = m.value("ctrl", false);
+    ev.meta  = m.value("meta", false);
+  }
+  return ev;
+}
+
+void runMainUiLoop(std::function<void()> serverBody)
+{
+#if HKP_AU_PLUGINS_ENABLED
+  detail::runMacMainUiLoop(std::move(serverBody));
+#else
+  if (serverBody)
+  {
+    serverBody();
+  }
+#endif
+}
+
+void stopMainUiLoop()
+{
+#if HKP_AU_PLUGINS_ENABLED
+  detail::stopMacMainUiLoop();
+#endif
 }
 
 } // namespace hkp::plugin

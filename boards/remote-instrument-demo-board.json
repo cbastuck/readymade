@@ -1,6 +1,6 @@
 {
   "boardName": "Remote Instrument",
-  "description": "Host an Audio Unit instrument on a remote hkp-rt machine and play it from the browser over HTTP.\n\nThe remote runtime exposes an HTTP endpoint (`http-server-subservices`) backed by the `instrument` service (defaulting to Apple's built-in DLSMusicDevice at 44.1 kHz stereo, 2048 frames per block). In the browser, a periodic Timer drives regular block ticks to `POST /render` so both note tails and self-generating instruments stream continuously back into Audio Output (`stream: true`, gapless Web Audio scheduling). Pressing a key queues raw MIDI via `POST /midi` without disturbing the audio cadence.\n\nPoint the `remote` runtime at any hkp-rt server on your LAN or cloud — `hkp-mount://remote/endpoint` resolves its URL automatically.",
+  "description": "Host an Audio Unit instrument on a remote hkp-rt machine, play it from the browser over HTTP, and control its native plugin UI remotely.\n\nThe remote runtime exposes an HTTP endpoint (`http-server-subservices`) backed by the `instrument` service (defaulting to Apple's built-in DLSMusicDevice at 44.1 kHz stereo, 2048 frames per block). In the browser, a periodic Timer drives regular block ticks to `POST /render` so both note tails and self-generating instruments stream continuously back into Audio Output (`stream: true`, gapless Web Audio scheduling). Pressing a key queues raw MIDI via `POST /midi` without disturbing the audio cadence, and the Remote Plugin UI service streams the hosted plugin's UI frames (`/ui/frame`) while forwarding pointer, scroll, keyboard, and parameter changes back to the remote plugin.\n\nPoint the `remote` runtime at any hkp-rt server on your LAN or cloud — `hkp-mount://remote/endpoint` resolves its URL automatically.",
   "runtimes": [
     {
       "id": "remote",
@@ -95,11 +95,28 @@
           "bufferMs": 120,
           "fadeInTime": 0
         }
+      },
+      {
+        "uuid": "ui-stop",
+        "serviceId": "hookup.to/service/stopper",
+        "serviceName": "End Of Audio Chain"
+      },
+      {
+        "uuid": "plugin-ui",
+        "serviceId": "hookup.to/service/remote-plugin-ui",
+        "serviceName": "Remote Plugin UI",
+        "state": {
+          "url": "hkp-mount://remote/endpoint",
+          "fps": 5,
+          "format": "jpeg",
+          "quality": 0.8,
+          "active": true
+        }
       }
     ]
   },
   "facade": {
-    "layout": "single",
+    "layout": "columns",
     "panels": [
       {
         "id": "remote-instrument-panel",
@@ -191,82 +208,114 @@
                 {
                   "type": "button",
                   "label": "C4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 60, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 60, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "D4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 62, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 62, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "E4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 64, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 64, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "F4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 65, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 65, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "G4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 67, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 67, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "A4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 69, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 69, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "B4",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 71, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 71, 100] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "C5",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [144, 72, 100] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [144, 72, 100] }
+                      }
+                    }
+                  ]
                 }
               ]
             },
@@ -277,24 +326,48 @@
                 {
                   "type": "button",
                   "label": "All Notes Off",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/midi", "method": "post" },
-                    "body": { "midi": [176, 123, 0] }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/midi", "method": "post" },
+                        "body": { "midi": [176, 123, 0] }
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "Reset Plugin",
-                  "serviceUuid": "client",
-                  "action": "process",
-                  "payload": {
-                    "meta": { "path": "/render", "method": "post" },
-                    "body": { "reset": true }
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "client",
+                      "payload": {
+                        "meta": { "path": "/render", "method": "post" },
+                        "body": { "reset": true }
+                      }
+                    }
+                  ]
                 }
               ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "plugin-ui-panel",
+        "title": "Plugin UI",
+        "layout": {
+          "direction": "column",
+          "gap": 10,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
+            {
+              "type": "remote-plugin-ui",
+              "serviceUuid": "plugin-ui"
             }
           ]
         }

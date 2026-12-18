@@ -53,6 +53,7 @@ private:
   bool reloadPluginLocked();
   bool applyTransportJsonLocked(const json& t);
   Data failLocked(const std::string& message);
+  std::optional<Data> handleUiRequest(const json& envelope);
 
   mutable std::mutex m_mutex;
 

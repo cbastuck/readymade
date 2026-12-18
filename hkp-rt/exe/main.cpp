@@ -11,6 +11,7 @@
 
 #include "app.h"
 #include "files.h"
+#include "plugin_ui_loop.h"
 #include "server.h"
 #include "standalone_config.h"
 
@@ -130,9 +131,12 @@ int main(int argc, char **argv)
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     server.stop();
+    hkp::plugin::stopMainUiLoop();
   });
   watcher.detach();
 
-  server.start(config.externalHost, config.port, config.bind);
+  hkp::plugin::runMainUiLoop([&]() {
+    server.start(config.externalHost, config.port, config.bind);
+  });
   return 0;
 }

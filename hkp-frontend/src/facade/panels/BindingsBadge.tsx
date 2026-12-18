@@ -6,9 +6,9 @@ import { useFacadeBindings } from "../FacadeBindingsContext";
 import { useFacadeView } from "../FacadeViewContext";
 
 /**
- * The corner badge on a facade widget: it opens the facade editor on that
- * widget, where what it acts on and is updated by sits beside everything else
- * about it that can be changed.
+ * The corner badge on a facade widget: drawn while the facade editor is open,
+ * it selects that widget there, where what it acts on and is updated by sits
+ * beside everything else about it that can be changed.
  *
  * Positioned over the widget rather than beside it, so the facade's layout is
  * the same with and without badges; faint until the widget is hovered or

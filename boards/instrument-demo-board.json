@@ -6,7 +6,7 @@
       "id": "cpp",
       "name": "hkp-rt",
       "type": "rest",
-      "url": "http://HKP_RUNTIME_HOST:8080",
+      "remote": "embedded",
       "state": {
         "wrapServices": false
       }
@@ -73,40 +73,56 @@
                 {
                   "type": "button",
                   "label": "Play C4",
-                  "serviceUuid": "inst",
-                  "action": "process",
-                  "payload": {
-                    "midi": [144, 60, 100],
-                    "transport": {
-                      "bpm": 120,
-                      "playing": true
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "inst",
+                      "payload": {
+                        "midi": [144, 60, 100],
+                        "transport": {
+                          "bpm": 120,
+                          "playing": true
+                        }
+                      }
                     }
-                  }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "Play E4",
-                  "serviceUuid": "inst",
-                  "action": "process",
-                  "payload": {
-                    "midi": [144, 64, 100]
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "inst",
+                      "payload": {
+                        "midi": [144, 64, 100]
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "Play G4",
-                  "serviceUuid": "inst",
-                  "action": "process",
-                  "payload": {
-                    "midi": [144, 67, 100]
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "inst",
+                      "payload": {
+                        "midi": [144, 67, 100]
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "Next Block",
-                  "serviceUuid": "inst",
-                  "action": "process",
-                  "payload": {}
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "inst",
+                      "payload": {}
+                    }
+                  ]
                 }
               ]
             },
@@ -117,19 +133,28 @@
                 {
                   "type": "button",
                   "label": "All Notes Off",
-                  "serviceUuid": "inst",
-                  "action": "process",
-                  "payload": {
-                    "midi": [176, 123, 0]
-                  }
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "inst",
+                      "payload": {
+                        "midi": [176, 123, 0]
+                      }
+                    }
+                  ]
                 },
                 {
                   "type": "button",
                   "label": "Reset Plugin",
-                  "serviceUuid": "inst",
-                  "configure": {
-                    "reset": true
-                  }
+                  "actions": [
+                    {
+                      "type": "configure",
+                      "serviceUuid": "inst",
+                      "configure": {
+                        "reset": true
+                      }
+                    }
+                  ]
                 }
               ]
             },

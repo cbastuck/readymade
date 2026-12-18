@@ -160,6 +160,13 @@ const cases: Record<
     widget: { serviceUuid: "draw" },
     bindings: [{ role: "shows", service: "draw", surface: true }],
   },
+  "remote-plugin-ui": {
+    widget: { serviceUuid: "plugin-ui" },
+    bindings: [
+      { role: "sends", service: "plugin-ui", verb: "surface" },
+      { role: "shows", service: "plugin-ui", surface: true },
+    ],
+  },
   camera: {
     widget: { serviceUuid: "cam", preview: false },
     bindings: [{ role: "sends", service: "cam", verb: "surface" }],

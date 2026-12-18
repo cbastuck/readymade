@@ -37,6 +37,7 @@ import FlatMapDescriptor from "./services/FlatMap";
 import SmoothDescriptor from "./services/Smooth";
 import AudioInputDescriptor from "./services/AudioInput";
 import AudioOutputDescriptor from "./services/AudioOutput";
+import RemotePluginUIDescriptor from "./services/RemotePluginUI";
 import SoundDescriptor from "./services/Sound";
 import EncryptDescriptor from "./services/Encrypt";
 import DecryptDescriptor from "./services/Decrypt";
@@ -132,6 +133,8 @@ export function findServiceUI(
       return AudioInputDescriptor.createUI as unknown as ServiceUIComponent;
     case "hookup.to/service/audio-output":
       return AudioOutputDescriptor.createUI as unknown as ServiceUIComponent;
+    case "hookup.to/service/remote-plugin-ui":
+      return RemotePluginUIDescriptor.createUI as unknown as ServiceUIComponent;
     case "hookup.to/service/sound":
       return SoundDescriptor.createUI as unknown as ServiceUIComponent;
     case "hookup.to/service/encrypt":
