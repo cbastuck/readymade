@@ -2,12 +2,14 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <service.h>
 #include <types/types.h>
 
+#include "../common/latency_critical.h"
 #include "../plugin/audio_plugin.h"
 
 /**
@@ -74,6 +76,9 @@ private:
 
   // Loaded plugin instance and reusable render buffers
   plugin::AudioPluginPtr m_plugin;
+  // Held exactly while m_plugin is: whoever plays it, often another app on this
+  // machine, needs its blocks on time with this one in the background.
+  std::optional<LatencyCritical> m_latencyCritical;
   std::vector<plugin::RawMidiEvent> m_pendingMidi;
   std::shared_ptr<FloatRingBuffer> m_outputBuffer;
   std::vector<float> m_left;

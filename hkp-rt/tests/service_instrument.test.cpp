@@ -230,6 +230,44 @@ TEST_CASE("instrument renders raw MIDI notes, transport-only ticks, channels, an
   REQUIRE(silentSamples.size() == 256 * 2);
 }
 
+TEST_CASE("instrument keeps its host from being throttled only while a plugin is loaded",
+          "[instrument][au]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  const int before = LatencyCritical::heldCount();
+  {
+    Instrument inst("inst");
+    REQUIRE(LatencyCritical::heldCount() == before);
+
+    inst.configure(json{{"pluginFormat", "au"}, {"pluginId", kAppleDlsId}});
+    REQUIRE(inst.getState()["loaded"] == true);
+    REQUIRE(LatencyCritical::heldCount() == before + 1);
+
+    // Loading it again, at another sample rate, does not pile up.
+    inst.configure(json{{"sampleRate", 48000}});
+    REQUIRE(inst.getState()["loaded"] == true);
+    REQUIRE(LatencyCritical::heldCount() == before + 1);
+
+    inst.configure(json{{"pluginId", ""}});
+    REQUIRE(inst.getState()["loaded"] == false);
+    REQUIRE(LatencyCritical::heldCount() == before);
+
+    // One that does not load holds nothing.
+    inst.configure(json{{"pluginId", "aumu none none"}});
+    REQUIRE(inst.getState()["loaded"] == false);
+    REQUIRE(LatencyCritical::heldCount() == before);
+
+    inst.configure(json{{"pluginId", kAppleDlsId}});
+    REQUIRE(LatencyCritical::heldCount() == before + 1);
+  }
+  // Removing the service unloads its plugin.
+  REQUIRE(LatencyCritical::heldCount() == before);
+}
+
 TEST_CASE("instrument output composes directly into audio-encode (WAV)", "[instrument][au]")
 {
   if (!hasAppleDls())

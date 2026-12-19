@@ -382,6 +382,7 @@ bool Instrument::reloadPluginLocked()
     m_plugin->closeEditor();
   }
   m_plugin.reset();
+  m_latencyCritical.reset();
   m_error.clear();
 
   // Drain any stale audio and queued MIDI from a prior plugin instance.
@@ -439,6 +440,7 @@ bool Instrument::reloadPluginLocked()
         m_error = "plugin loaded, but refused presetState";
       }
     }
+    m_latencyCritical.emplace("Hosting an instrument plugin");
     return true;
   }
   catch (const std::exception& e)

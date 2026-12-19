@@ -20,6 +20,8 @@ Passes with **no MIDI input** (empty input or transport-only updates) still rend
 
 Compiled in on macOS desktop builds with `HKP_PLUGINS_ENABLED=ON` (default on macOS; no third-party dependencies).
 
+While a plugin is loaded, the service tells macOS that its host is doing latency-critical work, so blocks keep arriving on time when the app is in the background and another app (a DAW, for instance) is playing the instrument. It ends when the plugin is unloaded: set `pluginId` to `""`, remove the service or close the board. A board without a loaded instrument is throttled in the background like any other app, and a loaded instrument does not stop an unattended Mac from going to sleep.
+
 ## Configuration
 
 | Property | Type | Default | Description |

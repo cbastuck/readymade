@@ -35,8 +35,9 @@ endif()
 option(HKP_PLUGINS_ENABLED "Enable native audio plugin hosting (AU on macOS)" ${_HKP_PLUGINS_DEFAULT})
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
-  list(APPEND PLATFORM_SRC src/common/main_thread_mac.mm)
-  set_source_files_properties(src/common/main_thread_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  list(APPEND PLATFORM_SRC src/common/main_thread_mac.mm src/common/latency_critical_mac.mm)
+  set_source_files_properties(src/common/main_thread_mac.mm src/common/latency_critical_mac.mm
+    PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 if(HKP_PLUGINS_ENABLED AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
@@ -126,6 +127,7 @@ target_sources(${PROJECT_NAME}
       src/common/link_socket.cpp
       src/common/link_socket.h
       src/common/main_thread.cpp
+      src/common/latency_critical.cpp
       #services
       src/common/inja.h
       src/common/websocket_server.cpp
