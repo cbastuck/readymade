@@ -407,3 +407,42 @@ TEST_CASE("a nested pipeline is edited while a service beside it emits",
   }
   REQUIRE(waitUntil([&] { return Source::s_runs > before + 100; }));
 }
+
+TEST_CASE("an If's condition is changed while runs are matched against it",
+          "[runtime][edit][stress]") {
+  DeadlockWatchdog watchdog("changing a condition waits for the runs", 60);
+  // Every condition matches: a run that gets past the If saw one that nobody set.
+  const std::vector<json> conditions{
+    {{"value", 1}},
+    {{"key", "k"}, {"cacheOptions", {{"strategy", "no-cache"}}}},
+    {{"value", 1}, {"group", "g"}, {"total", 1}},
+  };
+  auto app = appWith(json::array({
+    holding(IF, "if", json::array({nested(Step::serviceId(), "inside")})),
+    service(Step::serviceId(), "after"),
+  }));
+
+  std::atomic<bool> stop{false};
+  std::atomic<int> runs{0};
+  std::atomic<int> missed{0};
+  std::thread runner([&] {
+    while (!stop) {
+      app->processRuntime("rt-1", Data(INPUT));
+      if (g_trace.take() != Ids{"inside"})
+        ++missed;
+      if (++runs % 64 == 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  for (int i = 0; i < 3000; ++i) {
+    const auto& condition = conditions[i % conditions.size()];
+    const auto state = app->configureService("rt-1", "if", json{{"condition", condition}});
+    if (i == 0)
+      CHECK(state.dump().find(condition.dump()) != std::string::npos);
+  }
+  const bool ran = waitUntil([&] { return runs > 100; });
+  stop = true;
+  runner.join();
+  REQUIRE(ran);
+  REQUIRE(missed == 0);
+}

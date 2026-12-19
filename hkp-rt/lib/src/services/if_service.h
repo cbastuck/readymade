@@ -70,7 +70,7 @@ public:
       return getState();
 
     if (j->contains("condition") && (*j)["condition"].is_object())
-      m_condition = (*j)["condition"];
+      m_condition.publish(std::make_shared<json>((*j)["condition"]));
 
     if (j->contains("pipeline") && (*j)["pipeline"].is_array())
     {
@@ -118,7 +118,7 @@ public:
         });
       }
     }
-    return mergeStateWith({{"condition", m_condition}, {"pipeline", pipeline}});
+    return mergeStateWith({{"condition", *m_condition.view()}, {"pipeline", pipeline}});
   }
 
   Data process(Data data) override
@@ -164,16 +164,17 @@ private:
 
   bool matchesCondition(const Data& data) const
   {
-    if (m_condition.is_null() || !m_condition.is_object() || m_condition.empty())
+    const auto condition = m_condition.view();
+    if (condition->empty())
       return false;
 
     // MixedData: match against meta
     if (auto mixed = getMixedDataFromData(data))
-      return subsetMatch(mixed->meta, m_condition);
+      return subsetMatch(mixed->meta, *condition);
 
     // Plain JSON: match directly
     if (auto j = getJSONFromData(data))
-      return subsetMatch(*j, m_condition);
+      return subsetMatch(*j, *condition);
 
     return false;
   }
@@ -205,7 +206,8 @@ private:
     m_pipeline.publish(createSubRuntime(arr));
   }
 
-  json                        m_condition = json::object();
+  // Always an object: an empty one matches nothing.
+  Published<json>             m_condition{*this, std::make_shared<json>(json::object())};
   Published<SubRuntime>       m_pipeline{*this};
   std::vector<json>           m_pipelineConfig;
 };
