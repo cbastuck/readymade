@@ -23,8 +23,14 @@ App::~App()
 {
   // Tear down runtimes (which joins any async service workers, letting their
   // final emit() post to the io_context) while the event loop is still running,
-  // before the io_context is stopped and destroyed.
-  removeAllRuntimes();
+  // before the io_context is stopped and destroyed. Every one of them, unlike
+  // removeAllRuntimes: a board's go with the app too.
+  std::list<std::shared_ptr<Runtime>> removed;
+  {
+    std::lock_guard<std::mutex> lock(m_runtimesMutex);
+    removed.swap(m_runtimes);
+  }
+  removed.clear(); // without the lock, which what they emit may take
   stopEventLoop();
 }
 
