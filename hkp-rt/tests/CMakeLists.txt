@@ -72,6 +72,7 @@ add_executable(hkp-rt-service-tests
   service_instrument.test.cpp
   service_peer_server.test.cpp
   service_websocket_writer.test.cpp
+  service_websocket_client.test.cpp
   runtime_no_input.test.cpp
   service_asset.test.cpp
   runtime_output_sink.test.cpp

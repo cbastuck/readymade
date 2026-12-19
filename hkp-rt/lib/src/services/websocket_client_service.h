@@ -1,13 +1,14 @@
 #pragma once
 
-#include <thread>
+#include <memory>
+#include <stdexcept>
 
-#include <boost/asio.hpp>
 #include <types/types.h>
 #include <service.h>
-#include <main_thread.h>
 #include <common/websocket_config.h>
 #include <common/websocket_client_session.h>
+
+#include "../published.h"
 
 /**
  * Service Documentation
@@ -47,30 +48,22 @@ public:
 
   void start()
   {
-    if (m_session)
+    stop();
+    if (!m_config.isValid())
     {
-      stop();
-      m_ioc.restart();
+      throw std::runtime_error("WebsocketClient: not configured correctly");
     }
-
-    if (m_config.host.empty() || m_config.port.empty() || m_config.path.empty())
-    {
-      throw std::runtime_error("WebsockeClient: not configured correctly");
-    }
-
-    m_session = std::make_shared<WebsocketClientSession>(m_ioc, m_config.host, m_config.port, m_config.path);
-    m_t = std::thread(&WebsocketClientService::run, this);
+    m_session.publish(std::make_shared<WebsocketClientSession>(
+      m_config,
+      json{{"id", "client-" + m_instanceName + "-" + m_instanceId}, {"type", "readWrite"}},
+      [this](boost::beast::flat_buffer& message, bool isBinary) { onMessage(message, isBinary); }));
   }
 
   void stop()
   {
-    // Not a second time: the session stays until the next start, and a
-    // connection is closed once.
-    if (m_t.joinable())
+    if (const auto& session = m_session.current())
     {
-      m_session->close();
-      m_ioc.stop();
-      main_thread::join(m_t);
+      session->stop();
     }
   }
 
@@ -120,9 +113,9 @@ public:
     std::string mode = m_state["mode"];
     if (mode == "writeOnly" || mode == "writeProcessAcc")
     {
-      if (m_session->isConnected()) 
+      if (const auto session = m_session.view(); session && session->isConnected())
       {
-        m_session->signalSend(data);
+        session->send(data);
       }
     }
     
@@ -141,7 +134,8 @@ public:
     return Service::mergeBypassState(state);
   }
 
-  void onSessionData(beast::flat_buffer& buffer, std::size_t bytes_transferred, bool isBinary)
+private:
+  void onMessage(boost::beast::flat_buffer& buffer, bool isBinary)
   {
     std::string mode = m_state["mode"];
     if (mode == "readOnly")
@@ -157,35 +151,17 @@ public:
     }
     else
     {
-      std::cout << "WebsocketClientService::onSessionData() received: " << bytes_transferred << std::endl;
+      std::cout << "WebsocketClientService::onMessage() received: " << buffer.size() << std::endl;
     }
   }
 
-private:
-  void run()
-  {
-    try
-    {
-      m_session->start(
-        "client-" + m_instanceName + "-" + m_instanceId,  
-        std::bind(&WebsocketClientService::onSessionData, this, std::placeholders::_1, std::placeholders::_2, std::placeholders::_3)
-      );
-      m_ioc.run();
-    } 
-    catch (...)
-    {
-      std::cerr << "WebsocketClientService: caught unhandled exception: " << std::endl;
-    }
-  }
-
-private:
   json m_state;
-  boost::asio::io_context m_ioc;
-  std::shared_ptr<WebsocketClientSession> m_session;
-  std::thread m_t;
   WebsocketConfig m_config;
 
   std::shared_ptr<FloatRingBuffer> m_accumulated; // only available when accumulating data mode
+
+  // Last, so that its thread is gone before anything it uses.
+  Published<WebsocketClientSession> m_session{*this};
 };
 
 }

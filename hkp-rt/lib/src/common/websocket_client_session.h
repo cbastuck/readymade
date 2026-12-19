@@ -1,37 +1,54 @@
 #pragma once
 
-#include <boost/beast.hpp>
+#include <functional>
+#include <memory>
+#include <thread>
+
+#include <boost/asio/io_context.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
 
 #include <types/types.h>
 
+#include "./websocket_config.h"
+
 namespace hkp {
-  
-class WebsocketClientSession : public std::enable_shared_from_this<WebsocketClientSession>
+
+// A connection to a WebSocket server somebody else runs, on a thread of its own.
+//
+// Nothing on that thread waits for the server: every step is begun and answered
+// later, so there is always somebody there to hear that the connection is to
+// end. A server that accepts a connection and then says nothing, or stops
+// reading, would otherwise hold whoever stops it for as long as it likes.
+//
+// It connects once. A connection that fails or ends is not made again.
+class WebsocketClientSession
 {
 public:
-  typedef std::function<void(boost::beast::flat_buffer& buffer, std::size_t bytes_transferred, bool isBinary)> CallbackFunc;
+  using Callback = std::function<void(boost::beast::flat_buffer& message, bool isBinary)>;
 
-  WebsocketClientSession(boost::asio::io_context &ioc, std::string host, std::string port, std::string path);
+  // `hello` is the first message sent. `onMessage` is called on the thread of
+  // the connection, which stop() waits for.
+  WebsocketClientSession(const WebsocketConfig& config, const json& hello, Callback onMessage);
   ~WebsocketClientSession();
 
   bool isConnected() const;
-  void signalSend(const Data& data);
 
-  void start(std::string id, CallbackFunc callback);
+  // From any thread. Sent in order, one at a time; while the server does not
+  // keep up, the oldest waiting are dropped.
+  void send(const Data& data);
+
+  // Says goodbye to the server, and ends the connection whether or not it
+  // answers in time. Does nothing the second time.
   void stop();
 
-  void close();
-
 private:
-  void fail(boost::beast::error_code ec, char const *what);
-  void on_close(boost::beast::error_code ec);
-  void send_data(const Data& data);
+  class Link;
 
-  void on_read(boost::beast::error_code ec, std::size_t bytes_transferred);
+  void run();
 
-private:
-  struct impl;
-  std::unique_ptr<impl> m_impl;
+  boost::asio::io_context m_ioc;
+  std::shared_ptr<Link> m_link;
+  std::thread m_thread;
 };
 
 }

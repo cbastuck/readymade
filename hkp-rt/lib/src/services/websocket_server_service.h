@@ -119,7 +119,7 @@ public:
     return serviceId();
   }
 
-  void onSessionData(beast::flat_buffer& buffer, bool isBinary)
+  void onSessionData(boost::beast::flat_buffer& buffer, bool isBinary)
   {
     std::string mode = m_state["mode"];
     if (mode == "readOnly")

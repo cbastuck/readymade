@@ -46,7 +46,8 @@ a pipeline trigger.
 ### Input / Output
 
 - **Input**: ignored
-- **Output**: each received WebSocket message, parsed as JSON if valid
+- **Output**: each received WebSocket message: a text message parsed as JSON if
+  valid, a binary one as bytes
 
 ### On hkp-node
 

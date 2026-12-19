@@ -1,13 +1,12 @@
 #pragma once
 
-#include <thread>
+#include <memory>
+#include <stdexcept>
 
 #include <types/types.h>
 #include <service.h>
-#include <main_thread.h>
+#include <common/websocket_client_session.h>
 #include <common/websocket_config.h>
-
-#include "./receiver_session.h"
 
 /**
  * Service Documentation
@@ -47,30 +46,21 @@ public:
 
   void start()
   {
-    if (m_session)
-    {
-      stop();
-      m_ioc.restart();
-    }
-
+    stop();
     if (!m_config.isValid())
     {
       throw std::runtime_error("WebsocketReader: not configured correctly");
     }
-    m_session = std::make_shared<ReceiverSession>(m_ioc, m_config.host, m_config.port, m_config.path);
-    m_t = std::thread(&WebsocketReader::run, this);
+    m_session = std::make_unique<WebsocketClientSession>(
+      m_config, json{{"id", "reader"}, {"type", "reader"}},
+      [this](boost::beast::flat_buffer& message, bool isBinary) { next(flatBufferToData(message, isBinary)); });
   }
 
   void stop()
   {
-    // Not a second time: the session stays until the next start, and a
-    // connection is closed once.
-    if (m_t.joinable())
+    if (m_session)
     {
-      m_session->close();
-      m_ioc.stop();
-      main_thread::join(m_t);
-      std::cout << "WebsocketReader::stop() thread joined" << std::endl;
+      m_session->stop();
     }
   }
 
@@ -119,39 +109,10 @@ public:
   }
 
 private:
-  void run()
-  {
-    try
-    {
-      auto runWithCallback = true; // otherwise collect incoming data in shared ring buffer
-      if (runWithCallback)
-      {
-        m_session->start("reader", [this](Data data){ next(data); });
-      }
-      else 
-      {
-        m_session->start("reader", m_buffer);
-      }
-      
-      m_ioc.run();
-      std::cout << "Finishing Websocket Reader" << std::endl;
-    } 
-    catch (std::runtime_error err)
-    {
-      std::cerr << "WebsocketReader runtime error: " << err.what() << " config: " << m_config << std::endl;
-    }
-    catch (...) 
-    {
-      std::cerr << "WebsocketReader unknown error: " << m_config << std::endl;
-    }
-  }
-
-private:
-  net::io_context m_ioc; // The io_context is required for all I/O
-  std::shared_ptr<ReceiverSession> m_session;
   std::shared_ptr<FloatRingBuffer> m_buffer;
-  std::thread m_t;
   WebsocketConfig m_config;
+  // Last, so that its thread is gone before anything it uses.
+  std::unique_ptr<WebsocketClientSession> m_session;
 };
 
 }
