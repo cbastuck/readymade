@@ -414,6 +414,30 @@ TEST_CASE("http-server-subservices serves a remote instrument over HTTP with raw
   REQUIRE(binReply.status == 200);
   REQUIRE(binReply.body.size() == 512 * 2 * sizeof(float));
 
+  // 5. The caller dictates the render format (e.g. a DAW plugin running at
+  //    48 kHz): sampleRate/channels in the body reconfigure the instrument and
+  //    timed MIDI events keep their in-block frame offsets.
+  const auto fmtReply = sendHttpRequest(
+    port, "POST", "/render", "application/json",
+    json{
+      {"sampleRate", 48000},
+      {"channels", 1},
+      {"frameCount", 300},
+      {"midi", json::array({json{{"frame", 128}, {"bytes", json::array({0x90, 0x3C, 0x64})}}})},
+    }.dump());
+  REQUIRE(fmtReply.status == 200);
+  REQUIRE(fmtReply.body.size() == 300 * 1 * sizeof(float));
+  REQUIRE(inst->getState()["sampleRate"] == 48000.0);
+  REQUIRE(inst->getState()["channels"] == 1);
+  REQUIRE(inst->getState()["loaded"] == true);
+
+  // Same format again does not reload; switch back to stereo.
+  const auto stereoReply = sendHttpRequest(
+    port, "POST", "/render?sampleRate=48000&channels=2&frameCount=256",
+    "application/json", "{}");
+  REQUIRE(stereoReply.status == 200);
+  REQUIRE(stereoReply.body.size() == 256 * 2 * sizeof(float));
+
   server->configure(Data(json{{"bypass", true}}));
 }
 

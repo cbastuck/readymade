@@ -936,6 +936,10 @@ Data Instrument::process(Data data)
   bool resetBeforeRender = false;
   bool shouldRender = true;
   std::string parseError;
+  // Callers (e.g. a DAW plugin streaming from this instrument) may dictate the
+  // render format per request so the remote instrument matches their clock.
+  double requestedSampleRate = 0.0;
+  int requestedChannels = 0;
 
   auto applyQueryParams = [&](const json& query) {
     if (!query.is_object())
@@ -972,6 +976,14 @@ Data Instrument::process(Data data)
     else if (query.contains("frameCount") && parseIntParam(query["frameCount"], ival) && ival > 0)
     {
       frames = ival;
+    }
+    if (query.contains("sampleRate") && parseDoubleParam(query["sampleRate"], dval))
+    {
+      requestedSampleRate = dval;
+    }
+    if (query.contains("channels") && parseIntParam(query["channels"], ival))
+    {
+      requestedChannels = ival;
     }
     if (query.contains("reset") && parseBoolParam(query["reset"], bval))
     {
@@ -1036,6 +1048,14 @@ Data Instrument::process(Data data)
         {
           frames = req;
         }
+      }
+      if (j.contains("sampleRate") && j["sampleRate"].is_number())
+      {
+        requestedSampleRate = j["sampleRate"].get<double>();
+      }
+      if (j.contains("channels") && j["channels"].is_number_integer())
+      {
+        requestedChannels = j["channels"].get<int>();
       }
       if (j.contains("reset") && j["reset"].is_boolean())
       {
@@ -1123,6 +1143,34 @@ Data Instrument::process(Data data)
   else if (!isUndefined(data) && !isNull(data))
   {
     return failLocked("instrument expects raw MIDI bytes, JSON, MixedData, or empty input");
+  }
+
+  if (requestedChannels == 1 || requestedChannels == 2)
+  {
+    m_channels = requestedChannels;
+  }
+
+  if (std::isfinite(requestedSampleRate)
+      && requestedSampleRate >= kMinSampleRate
+      && requestedSampleRate <= kMaxSampleRate
+      && requestedSampleRate != m_sampleRate)
+  {
+    // Keep the current sound across the sample-rate switch: capture the
+    // plugin's state so reloadPluginLocked() restores it on the new instance.
+    if (m_plugin)
+    {
+      auto captured = m_plugin->state();
+      if (!captured.empty())
+      {
+        m_presetBytes = std::move(captured);
+        m_presetStateBase64 = encodePresetBase64(m_presetBytes);
+      }
+    }
+    m_sampleRate = requestedSampleRate;
+    if (!reloadPluginLocked() || !m_plugin)
+    {
+      return failLocked(m_error.empty() ? "instrument: reload at new sample rate failed" : m_error);
+    }
   }
 
   if (resetBeforeRender)

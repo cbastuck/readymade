@@ -7,10 +7,11 @@
 #include <mounts.h>
 
 #include <atomic>
-
 #include <iostream>
-#include <thread>
 #include <list>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 namespace hkp {
 
@@ -49,12 +50,13 @@ public:
   boost::asio::io_context& getIOContext() { return m_ioc; }
 
 private:
+  std::mutex m_sessionsMutex;
   std::array<std::shared_ptr<Session>, 128> m_sessions;
 
   std::shared_ptr<Listener> m_listener;
   unsigned short m_port = 0; // Default port, can be set in configure
   std::atomic<bool> m_mounted{false};
-  std::thread m_thread;
+  std::vector<std::thread> m_threads;
   std::shared_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> m_work_guard;
   boost::asio::io_context m_ioc;
 

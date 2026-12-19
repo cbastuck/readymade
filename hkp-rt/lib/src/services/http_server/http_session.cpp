@@ -97,8 +97,8 @@ void Session::on_read(beast::error_code ec, std::size_t bytes_transferred)
 {
   boost::ignore_unused(bytes_transferred);
 
-  // This means they closed the connection
-  if(ec == http::error::end_of_stream)
+  // This means they closed the connection or an idle keep-alive timed out
+  if(ec == http::error::end_of_stream || ec == beast::error::timeout || ec == net::error::eof)
   {
     return do_close();
   }
@@ -211,6 +211,7 @@ void Session::sendJsonResponseWithCors(const json& data)
 
 void Session::sendCorsPreflightResponse()
 {
+  const bool keepAlive = parser_.has_value() && parser_->get().keep_alive();
   auto res = std::make_shared<http::response<http::string_body>>();
   res->version(11);
   res->result(http::status::no_content);
@@ -219,11 +220,12 @@ void Session::sendCorsPreflightResponse()
   res->set(http::field::access_control_allow_methods, "GET, POST, OPTIONS");
   res->set(http::field::access_control_allow_headers, "Content-Type, Content-Disposition, X-Upload-Id, X-Chunk-Index, X-Total-Chunks");
   res->set(http::field::access_control_max_age, "86400");
+  res->keep_alive(keepAlive);
   res->prepare_payload();
   res_ = res;
   boost::beast::http::async_write(
     stream_, *res,
-    boost::beast::bind_front_handler(&Session::on_write, shared_from_this(), true));
+    boost::beast::bind_front_handler(&Session::on_write, shared_from_this(), !keepAlive));
 }
 
 namespace {
@@ -339,6 +341,7 @@ bool Session::sendAnswerEnvelope(const Data& data)
     return false;
   }
 
+  const bool keepAlive = parser_.has_value() && parser_->get().keep_alive();
   http::response<http::string_body> res;
   res.version(11);
   res.result(answer->status);
@@ -349,12 +352,20 @@ bool Session::sendAnswerEnvelope(const Data& data)
     res.set(name, value.get<std::string>());
   }
   res.set(http::field::content_type, answer->contentType);
+  res.keep_alive(keepAlive);
   res.body() = std::move(answer->payload);
   res.prepare_payload();
 
   boost::beast::error_code ec;
   http::write(stream_, res, ec);
-  do_close();
+  if (!ec && keepAlive)
+  {
+    do_read();
+  }
+  else
+  {
+    do_close();
+  }
   return true;
 }
 
@@ -417,11 +428,22 @@ void Session::sendJsonData(const json& j, bool useEventStream)
     return;
   }
 
+  const bool keepAlive = !useEventStream && parser_.has_value() && parser_->get().keep_alive();
   auto res = useEventStream ? createHttpEventStreamHeaders() : createHttpResponse(j);
-  boost::beast::http::write(stream_, *res);
+  if (!useEventStream)
+  {
+    res->keep_alive(keepAlive);
+    res->prepare_payload();
+  }
+  boost::beast::error_code ec;
+  boost::beast::http::write(stream_, *res, ec);
   if (useEventStream)
   {
     m_eventSourceHeadersSent = true;
+  }
+  else if (!ec && keepAlive)
+  {
+    do_read();
   }
   else
   {
@@ -458,18 +480,27 @@ void Session::sendBinaryResponse(const BinaryData& binary)
 {
   try
   {
+    const bool keepAlive = parser_.has_value() && parser_->get().keep_alive();
     http::response<http::string_body> res;
     res.version(11);
     res.result(http::status::ok);
     res.set(http::field::server, kUserAgent);
     res.set(http::field::content_type, "application/octet-stream");
     res.set(http::field::access_control_allow_origin, "*");
+    res.keep_alive(keepAlive);
     res.body().assign(reinterpret_cast<const char*>(binary.data()), binary.size());
     res.prepare_payload();
 
     boost::beast::error_code ec;
     http::write(stream_, res, ec);
-    do_close();
+    if (!ec && keepAlive)
+    {
+      do_read();
+    }
+    else
+    {
+      do_close();
+    }
   }
   catch (const std::exception& e)
   {

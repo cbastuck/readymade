@@ -19,16 +19,24 @@ void HttpServerImpl::setOnSessionOpenedCallback(std::function<void(std::shared_p
   m_onSessionOpenedCallback = callback;
 }
 
+namespace {
+constexpr std::size_t kHttpWorkerThreads = 4;
+}
+
 unsigned short HttpServerImpl::start()
 {
   // A previous run has to be fully unwound before this one is set up: the io
   // context is reused, and moving onto a thread that is still joinable
   // terminates the process.
-  if (m_thread.joinable())
+  if (!m_threads.empty())
   {
     m_work_guard.reset();
     m_ioc.stop();
-    m_thread.join();
+    for (auto& t : m_threads)
+    {
+      if (t.joinable()) t.join();
+    }
+    m_threads.clear();
   }
 
   // Both of these belong to the thread that owns the context rather than to the
@@ -68,18 +76,23 @@ unsigned short HttpServerImpl::start()
 
   // Last, so that nothing above it can fail with a thread already running: the
   // context is prepared and the acceptor is bound, and all that is left is to
-  // run it.
-  m_thread = std::thread([this]() {
-    try
-    {
-      m_ioc.run();
-    }
-    catch (const std::exception& e)
-    {
-      std::cerr << "HTTP server thread exception: " << e.what() << std::endl;
-    }
-    std::cout << "HttpServerImpl::start() Stopped HTTP server thread" << std::endl;
-  });
+  // run it. Multiple worker threads let concurrent requests (e.g. /render audio
+  // blocks and /ui/frame captures) run without head-of-line blocking each other;
+  // each Session owns its own strand.
+  m_threads.reserve(kHttpWorkerThreads);
+  for (std::size_t i = 0; i < kHttpWorkerThreads; ++i)
+  {
+    m_threads.emplace_back([this]() {
+      try
+      {
+        m_ioc.run();
+      }
+      catch (const std::exception& e)
+      {
+        std::cerr << "HTTP server thread exception: " << e.what() << std::endl;
+      }
+    });
+  }
 
   std::cout << "HttpServerImpl::start() Listening on port: " << m_port << std::endl;
   return m_port;
@@ -88,25 +101,33 @@ unsigned short HttpServerImpl::start()
 bool HttpServerImpl::startMounted()
 {
   // The same unwinding start() does, and for the same reasons.
-  if (m_thread.joinable())
+  if (!m_threads.empty())
   {
     m_work_guard.reset();
     m_ioc.stop();
-    m_thread.join();
+    for (auto& t : m_threads)
+    {
+      if (t.joinable()) t.join();
+    }
+    m_threads.clear();
   }
   m_ioc.restart();
   m_work_guard = std::make_shared<net::executor_work_guard<net::io_context::executor_type>>(net::make_work_guard(m_ioc));
   m_mounted = true;
-  m_thread = std::thread([this]() {
-    try
-    {
-      m_ioc.run();
-    }
-    catch (const std::exception& e)
-    {
-      std::cerr << "HTTP server thread exception: " << e.what() << std::endl;
-    }
-  });
+  m_threads.reserve(kHttpWorkerThreads);
+  for (std::size_t i = 0; i < kHttpWorkerThreads; ++i)
+  {
+    m_threads.emplace_back([this]() {
+      try
+      {
+        m_ioc.run();
+      }
+      catch (const std::exception& e)
+      {
+        std::cerr << "HTTP server thread exception: " << e.what() << std::endl;
+      }
+    });
+  }
   return true;
 }
 
@@ -146,16 +167,19 @@ bool HttpServerImpl::stop()
   // bypass toggle may already have stopped the server — this call would then be
   // the second, dereferencing the listener the first one reset. It is also the
   // state a server that never started is in, since it starts out bypassed.
-  if (!m_listener && !m_thread.joinable())
+  if (!m_listener && m_threads.empty())
   {
     return false;
   }
 
   m_mounted = false;
   std::cout << "HttpServerImpl::stop() Stopping HTTP server on port: " << m_port << std::endl;
-  for (auto & session : m_sessions)
   {
-    session.reset();
+    std::lock_guard<std::mutex> lock(m_sessionsMutex);
+    for (auto & session : m_sessions)
+    {
+      session.reset();
+    }
   }
   m_work_guard.reset();
   if (m_listener)
@@ -165,17 +189,24 @@ bool HttpServerImpl::stop()
   }
   m_ioc.stop();
 
-  if (!m_thread.joinable())
+  if (m_threads.empty())
   {
     return false;
-    
   }
-  m_thread.join();
+  for (auto& t : m_threads)
+  {
+    if (t.joinable())
+    {
+      t.join();
+    }
+  }
+  m_threads.clear();
   return true;
 }
 
 void HttpServerImpl::processData(Data& data)
 {
+  std::lock_guard<std::mutex> lock(m_sessionsMutex);
   for (auto& session : m_sessions)
   {
     if (session)
@@ -203,6 +234,7 @@ void HttpServerImpl::onSessionOpened(std::shared_ptr<Session> session)
     return; // no need to store the session here - handler will take care of it
   }
   
+  std::lock_guard<std::mutex> lock(m_sessionsMutex);
   for (auto& existingSession : m_sessions)
   {
     if (!existingSession)
@@ -216,15 +248,19 @@ void HttpServerImpl::onSessionOpened(std::shared_ptr<Session> session)
 
 void HttpServerImpl::onSessionClosed(std::shared_ptr<Session> session)
 {
+  // Callback-managed sessions (e.g. HttpServerSubservices) are intentionally
+  // not stored in m_sessions; closing one is normal.
+  if (m_onSessionOpenedCallback)
+  {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(m_sessionsMutex);
   auto it = std::find(m_sessions.begin(), m_sessions.end(), session);
   if (it != m_sessions.end())
   {
     *it = nullptr; // Mark the session as closed
     return;
   }
-  // TODO: investigate further, saw this for regualar curl requests that got the correct response
-  // maybe the connection is alreaedy resetted somewhere else?
-  std::cerr << "HttpServerImpl::onSessionClosed() Session not found in the list of sessions." << std::endl;
 }
 
 }

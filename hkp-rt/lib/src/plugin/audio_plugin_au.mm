@@ -255,7 +255,9 @@ public:
       return std::nullopt;
     }
 
-    __block std::optional<UiFrame> result;
+    __block NSBitmapImageRep* capturedRep = nil;
+    __block int capWidth = 0;
+    __block int capHeight = 0;
     runOnMain(^{
       if (!m_window || !m_view)
       {
@@ -304,33 +306,45 @@ public:
       [NSGraphicsContext restoreGraphicsState];
 
       [target cacheDisplayInRect:bounds toBitmapImageRep:rep];
+      capturedRep = rep;
+      capWidth = static_cast<int>(std::lround(bounds.size.width));
+      capHeight = static_cast<int>(std::lround(bounds.size.height));
+    });
 
+    if (!capturedRep)
+    {
+      return std::nullopt;
+    }
+
+    // Encode JPEG/PNG off the main thread so UI compression never stalls AppKit
+    // or WKWebView rendering.
+    @autoreleasepool
+    {
       const bool wantPng = (format == "png");
       NSData* encoded = nil;
       if (wantPng)
       {
-        encoded = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        encoded = [capturedRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
       }
       else
       {
         const float q = std::clamp(quality, 0.1f, 1.0f);
-        encoded = [rep representationUsingType:NSBitmapImageFileTypeJPEG
-                                    properties:@{NSImageCompressionFactor: @(q)}];
+        encoded = [capturedRep representationUsingType:NSBitmapImageFileTypeJPEG
+                                            properties:@{NSImageCompressionFactor: @(q)}];
       }
       if (!encoded || encoded.length == 0)
       {
-        return;
+        return std::nullopt;
       }
 
       UiFrame frame;
-      frame.width = static_cast<int>(std::lround(bounds.size.width));
-      frame.height = static_cast<int>(std::lround(bounds.size.height));
+      frame.width = capWidth;
+      frame.height = capHeight;
       frame.contentType = wantPng ? "image/png" : "image/jpeg";
       const auto* bytes = static_cast<const uint8_t*>(encoded.bytes);
       frame.bytes.assign(bytes, bytes + encoded.length);
-      result = std::move(frame);
-    });
-    return result;
+      return frame;
+    }
   }
 
   bool sendInput(const UiInputEvent& ev) override

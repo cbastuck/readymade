@@ -107,7 +107,7 @@
         "serviceName": "Remote Plugin UI",
         "state": {
           "url": "hkp-mount://remote/endpoint",
-          "fps": 5,
+          "fps": 2,
           "format": "jpeg",
           "quality": 0.8,
           "active": true

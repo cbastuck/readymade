@@ -170,9 +170,18 @@ describe("AudioOutput streaming PCM playback", () => {
     expect(fakeCtx.started[2].startedAt).toBeCloseTo(1.3, 5);
 
     // Simulate underrun: playback clock advances past scheduled end (1.4s).
+    // Recovery uses a tight cushion (<= 50ms) rather than full initial bufferMs.
     fakeCtx.currentTime = 2.0;
     await svc.process(envelope);
-    expect(fakeCtx.started[3].startedAt).toBeCloseTo(2.1, 5);
+    expect(fakeCtx.started[3].startedAt).toBeCloseTo(2.05, 5);
+
+    // Overrun beyond maxAheadSec (0.5s) drops excess blocks instead of overlapping.
+    for (let i = 0; i < 6; i++) {
+      await svc.process(envelope);
+    }
+    const countBeforeOverrun = fakeCtx.started.length;
+    await svc.process(envelope);
+    expect(fakeCtx.started.length).toBe(countBeforeOverrun);
   });
 
   it("ignores non-audio JSON responses (e.g. queued MIDI replies) cleanly", async () => {

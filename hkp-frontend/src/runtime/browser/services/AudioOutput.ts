@@ -212,6 +212,17 @@ class AudioOutput extends ServiceBase<State> {
       this.audioCtx.resume().catch(() => {});
     }
 
+    // Streaming overrun: the producer ran ahead of the audio clock. Drop the
+    // block before allocating any AudioBuffer / source node for it, instead
+    // of snapping backwards over already-scheduled audio.
+    if (this.state.stream && this.nextStartTime > 0) {
+      const leadSec = Math.max(0.01, this.state.bufferMs / 1000);
+      const maxAheadSec = Math.max(0.5, leadSec * 4);
+      if (this.nextStartTime - this.audioCtx.currentTime > maxAheadSec) {
+        return params;
+      }
+    }
+
     let source: AudioBufferSourceNode | undefined;
 
     if (params instanceof Blob || params instanceof File) {
@@ -263,12 +274,12 @@ class AudioOutput extends ServiceBase<State> {
       if (this.state.stream) {
         const now = this.audioCtx.currentTime;
         const leadSec = Math.max(0.01, this.state.bufferMs / 1000);
-        const maxAheadSec = Math.max(0.5, leadSec * 4);
-        if (
-          this.nextStartTime < now + 0.005 ||
-          this.nextStartTime - now > maxAheadSec
-        ) {
+        if (this.nextStartTime === 0) {
           this.nextStartTime = now + leadSec;
+        } else if (this.nextStartTime < now + 0.005) {
+          // Underrun: resume promptly with a tight safety cushion rather than
+          // inserting the full initial jitter buffer as silence.
+          this.nextStartTime = now + Math.min(leadSec, 0.05);
         }
         startAt = this.nextStartTime;
         this.nextStartTime = startAt + source.buffer.duration;
