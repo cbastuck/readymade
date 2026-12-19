@@ -24,17 +24,20 @@ class Service;
 //
 // Typical usage inside a Service subclass:
 //
+//   Published<SubRuntime> m_pipeline{*this};   // published.h
+//
 //   // configure():
-//   m_pipeline = createSubRuntime((*j)["pipeline"]);
+//   m_pipeline.publish(createSubRuntime((*j)["pipeline"]));
 //
 //   // process():
-//   return m_pipeline->process(data);
+//   return m_pipeline.view()->process(data);
 //
 // For selective entry-point control:
 //
 //   // Start from the second service in the sub-runtime:
-//   auto it = std::next(m_pipeline->begin());
-//   return m_pipeline->processFrom(**it, data, /*advanceBefore=*/false);
+//   const auto nested = m_pipeline.view();
+//   auto it = std::next(nested->begin());
+//   return nested->processFrom(**it, data, /*advanceBefore=*/false);
 //
 class SubRuntime : public RuntimeHost
 {
@@ -82,6 +85,11 @@ public:
   void scheduleProcessFrom(const Service& svc, Data data,
                            bool advanceBefore = true) override;
   void post(std::function<void()> fn) override { m_post(std::move(fn)); }
+  // The runtime around this one counts them all: what is replaced at any depth
+  // is freed there, in order.
+  void beginUse() const override { m_parent.beginUse(); }
+  void endUse() const override { m_parent.endUse(); }
+  void retire(std::shared_ptr<const void> replaced) override { m_parent.retire(std::move(replaced)); }
   bool isConnected(const Service& svc) const override;
   void sendData(Data data, MessagePurpose purpose,
                 const std::string& sender,

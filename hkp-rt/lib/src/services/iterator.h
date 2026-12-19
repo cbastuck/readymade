@@ -94,7 +94,7 @@ public:
 
   Data process(Data data) override
   {
-    const auto& nested = pipeline();
+    const auto nested = pipeline();
     if (!nested || nested->empty())
     {
       // Nothing to run the items through: what an empty SubService does.

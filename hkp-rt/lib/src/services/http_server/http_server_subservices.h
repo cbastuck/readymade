@@ -16,6 +16,7 @@
 #include <types/data.h>
 #include <slot_store.h>
 
+#include "../../published.h"
 #include "../../sub_runtime.h"
 #include "../../common/stream_broadcast.h"
 
@@ -167,8 +168,9 @@ private:
   // running. Held together because a rebuild reads one to make the other.
   struct Pipeline
   {
+    explicit Pipeline(const Service& owner) : runtime(owner) {}
     std::vector<json> config;
-    std::shared_ptr<SubRuntime> runtime;
+    Published<SubRuntime> runtime;
   };
 
   bool start();
@@ -178,8 +180,8 @@ private:
   // The four edit verbs, applied to whichever pipeline was named.
   void editPipeline(Pipeline& pipeline, const json& payload);
   Pipeline& entryPipeline(HttpEntry entry);
-  // The pipeline one side enters through, or null where that side has none.
-  std::shared_ptr<SubRuntime> entryFor(HttpEntry entry) const;
+  // The pipeline one side enters through, or an empty view where it has none.
+  Published<SubRuntime>::View entryFor(HttpEntry entry) const;
 
 public:
   // The nested service a scoped address names, searching every pipeline this
@@ -224,9 +226,9 @@ private:
   std::optional<std::vector<std::string>> m_forwardHeaders;
   // The one pipeline a legacy board declares, entered from whichever side its
   // `mode` says.
-  Pipeline m_legacy;
-  Pipeline m_onProcess;
-  Pipeline m_onRequest;
+  Pipeline m_legacy{*this};
+  Pipeline m_onProcess{*this};
+  Pipeline m_onRequest{*this};
   // The cells this endpoint's pipelines hold values in.
   //
   // Owned here because the two entry points are pipelines that never meet: a

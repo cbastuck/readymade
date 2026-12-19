@@ -1,13 +1,16 @@
 #pragma once
 
 #include <algorithm>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <types/types.h>
 #include <service.h>
 #include <types/data.h>
 
+#include "../published.h"
 #include "../sub_runtime.h"
 #include "../uuid.h"
 
@@ -105,11 +108,10 @@ public:
 
     if (j->contains("reduce") && (*j)["reduce"].is_array())
     {
-      m_reduceConfig.clear();
-      for (const auto& cfg : (*j)["reduce"])
-        m_reduceConfig.push_back(cfg);
-      m_reduce = m_reduceConfig.empty() ? nullptr : createSubRuntime((*j)["reduce"]);
-      adopt(m_reduce);
+      auto next = *m_arrangement.current();
+      next.reduceConfig = (*j)["reduce"].get<std::vector<json>>();
+      next.reduce = next.reduceConfig.empty() ? nullptr : build(next.reduceConfig);
+      publish(std::move(next));
     }
 
     return getState();
@@ -117,8 +119,9 @@ public:
 
   json getState() const override
   {
+    const auto arrangement = m_arrangement.view();
     json tracks = json::array();
-    for (const auto& track : m_tracks)
+    for (const auto& track : arrangement->tracks)
       tracks.push_back(json{
         {"name",     track.name},
         {"bypass",   track.bypass},
@@ -128,29 +131,31 @@ public:
     return mergeStateWith({
       {"run",    m_run},
       {"tracks", tracks},
-      {"reduce", pipelineState(m_reduce, m_reduceConfig)},
+      {"reduce", pipelineState(arrangement->reduce, arrangement->reduceConfig)},
       {"error",  m_lastError}
     });
   }
 
   Data process(Data data) override
   {
-    if (m_tracks.empty())
+    const auto arrangement = m_arrangement.view();
+    if (arrangement->tracks.empty())
       return data;
 
     // One at a time, each finished before the next begins. See the note on
     // `run` above: this runtime has no way to overlap them.
     json results = json::array();
-    for (auto& track : m_tracks)
+    for (const auto& track : arrangement->tracks)
       results.push_back(answerOf(track, data));
 
-    if (!m_reduce || m_reduce->empty())
+    const auto& reduce = arrangement->reduce;
+    if (!reduce || reduce->empty())
       return results;
 
     json envelope;
     envelope["input"] = asJson(data);
     envelope["results"] = results;
-    return m_reduce->process(envelope);
+    return reduce->process(envelope);
   }
 
 protected:
@@ -162,28 +167,29 @@ protected:
   // the branch's own name.
   std::shared_ptr<Service> findNested(const std::string& instanceId) const override
   {
-    for (const auto& track : m_tracks)
+    const auto arrangement = m_arrangement.view();
+    for (const auto& track : arrangement->tracks)
     {
       if (!track.pipeline)
         continue;
       if (auto found = track.pipeline->find(instanceId))
         return found;
     }
-    return m_reduce ? m_reduce->find(instanceId) : nullptr;
+    return arrangement->reduce ? arrangement->reduce->find(instanceId) : nullptr;
   }
 
 private:
-  // Lends a freshly built pipeline this service's cells and its name.
+  // Builds a pipeline and lends it this service's cells.
   //
   // The cells are owned here, like an endpoint's: the branches are pipelines
   // of one arrangement, so a value one leaves for another belongs to this
   // service rather than to the runtime around it — and two of these on a
   // runtime may both use a name without meeting.
-  void adopt(const std::shared_ptr<SubRuntime>& pipeline)
+  std::shared_ptr<SubRuntime> build(const std::vector<json>& config)
   {
-    if (!pipeline)
-      return;
+    auto pipeline = createSubRuntime(json(config));
     pipeline->shareSlots(m_slots);
+    return pipeline;
   }
 
   struct Track
@@ -194,9 +200,41 @@ private:
     std::vector<json> config;
   };
 
+  // Every pipeline here, as one: an edit to any of them publishes another
+  // arrangement, so a pass uses the same tracks and reducer to its end.
+  struct Arrangement
+  {
+    std::vector<Track> tracks;
+    std::shared_ptr<SubRuntime> reduce;
+    std::vector<json> reduceConfig;
+
+    std::vector<std::shared_ptr<SubRuntime>> pipelines() const
+    {
+      std::vector<std::shared_ptr<SubRuntime>> all{reduce};
+      for (const auto& track : tracks)
+        all.push_back(track.pipeline);
+      std::erase(all, nullptr);
+      return all;
+    }
+  };
+
+  void publish(Arrangement next)
+  {
+    const auto replaced = m_arrangement.current();
+    const auto kept = next.pipelines();
+    m_arrangement.publish(std::make_shared<const Arrangement>(std::move(next)));
+    // Those no longer used end with the edit, whether or not a pass is still
+    // inside them.
+    for (const auto& pipeline : replaced->pipelines())
+    {
+      if (std::find(kept.begin(), kept.end(), pipeline) == kept.end())
+        pipeline->shutdown();
+    }
+  }
+
   // A track's answer, or null where it has none: it stopped, it was switched
   // off, or it answered with something JSON cannot hold.
-  json answerOf(Track& track, Data data)
+  static json answerOf(const Track& track, Data data)
   {
     if (track.bypass || !track.pipeline || track.pipeline->empty())
       return nullptr;
@@ -238,7 +276,8 @@ private:
 
   void setTracks(const json& value)
   {
-    std::vector<Track> next;
+    auto next = *m_arrangement.current();
+    next.tracks.clear();
     for (size_t index = 0; index < value.size(); ++index)
     {
       const auto& entry = value[index];
@@ -259,7 +298,7 @@ private:
                       "' is the reducer's name and cannot be a track's";
         return;
       }
-      if (std::any_of(next.begin(), next.end(),
+      if (std::any_of(next.tracks.begin(), next.tracks.end(),
                       [&name](const Track& t) { return t.name == name; }))
       {
         m_lastError = "two tracks are both called '" + name + "'";
@@ -271,36 +310,34 @@ private:
       track.bypass = entry.value("bypass", false);
       if (entry.contains("pipeline") && entry["pipeline"].is_array())
       {
-        for (const auto& cfg : entry["pipeline"])
-          track.config.push_back(cfg);
-        track.pipeline = createSubRuntime(entry["pipeline"]);
-        adopt(track.pipeline);
+        track.config = entry["pipeline"].get<std::vector<json>>();
+        track.pipeline = build(track.config);
       }
-      next.push_back(std::move(track));
+      next.tracks.push_back(std::move(track));
     }
 
     m_lastError.clear();
-    m_tracks = std::move(next);
+    publish(std::move(next));
   }
 
   // Applies a pipeline edit to one track, or to the reducer.
   void configureTrack(const std::string& name, const json& config)
   {
+    auto next = *m_arrangement.current();
     if (name == reduceName())
     {
       if (config.contains("pipeline") && config["pipeline"].is_array())
       {
-        m_reduceConfig.clear();
-        for (const auto& cfg : config["pipeline"])
-          m_reduceConfig.push_back(cfg);
-        m_reduce = createSubRuntime(config["pipeline"]);
+        next.reduceConfig = config["pipeline"].get<std::vector<json>>();
+        next.reduce = build(next.reduceConfig);
+        publish(std::move(next));
       }
       return;
     }
 
-    auto it = std::find_if(m_tracks.begin(), m_tracks.end(),
+    auto it = std::find_if(next.tracks.begin(), next.tracks.end(),
                            [&name](const Track& t) { return t.name == name; });
-    if (it == m_tracks.end())
+    if (it == next.tracks.end())
     {
       m_lastError = "no track called '" + name + "'";
       return;
@@ -311,10 +348,8 @@ private:
 
     if (config.contains("pipeline") && config["pipeline"].is_array())
     {
-      it->config.clear();
-      for (const auto& cfg : config["pipeline"])
-        it->config.push_back(cfg);
-      it->pipeline = createSubRuntime(config["pipeline"]);
+      it->config = config["pipeline"].get<std::vector<json>>();
+      it->pipeline = build(it->config);
     }
     else if (config.contains("appendService") && config["appendService"].is_object())
     {
@@ -324,7 +359,7 @@ private:
         svcCfg["instanceId"] = generateUUID();
       syncStates(*it);
       it->config.push_back(std::move(svcCfg));
-      rebuild(*it);
+      it->pipeline = build(it->config);
     }
     else if (config.contains("removeService") && config["removeService"].is_string())
     {
@@ -334,7 +369,7 @@ private:
         std::remove_if(it->config.begin(), it->config.end(),
           [&id](const json& cfg) { return cfg.value("instanceId", "") == id; }),
         it->config.end());
-      rebuild(*it);
+      it->pipeline = build(it->config);
     }
     else if (config.contains("configureService") && config["configureService"].is_object())
     {
@@ -353,6 +388,7 @@ private:
         }
       }
     }
+    publish(std::move(next));
   }
 
   // Flush live states back into the config before a rebuild, so a reconfigured
@@ -375,21 +411,11 @@ private:
     }
   }
 
-  void rebuild(Track& track)
-  {
-    json arr = json::array();
-    for (const auto& cfg : track.config)
-      arr.push_back(cfg);
-    track.pipeline = createSubRuntime(arr);
-    adopt(track.pipeline);
-  }
-
   std::string                 m_run = "serial";
-  std::vector<Track>          m_tracks;
-  std::shared_ptr<SubRuntime> m_reduce;
-  std::vector<json>           m_reduceConfig;
+  // Never null.
+  Published<const Arrangement> m_arrangement{*this, std::make_shared<const Arrangement>()};
   std::string                 m_lastError;
-  // See adopt(): the cells this service's pipelines share, private from the
+  // See build(): the cells this service's pipelines share, private from the
   // runtime around them.
   SlotStore                   m_slots;
 };

@@ -101,6 +101,9 @@ public:
   Data withContext(const ProcessContext& context, std::function<Data()> fn) override;
   void scheduleProcessFrom(const Service &service, Data data, bool advanceBefore=true) override;
   void post(std::function<void()> fn) override;
+  void beginUse() const override { m_services.acquire(); }
+  void endUse() const override { m_services.release(); }
+  void retire(std::shared_ptr<const void> replaced) override { m_services.retire(std::move(replaced)); }
   bool isConnected(const Service &svc) const override;
   void sendData(Data data, MessagePurpose purpose, const std::string& sender, std::function<void(Data)> callback = nullptr) override;
   void notifyProcessFinished(const Service& svc, const Data& data) override;

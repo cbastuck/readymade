@@ -6,6 +6,7 @@
 #include "./core_audio.h"
 #include <service.h>
 #include <types/types.h>
+#include "../published.h"
 #include "../sub_runtime.h"
 #include "../uuid.h"
 
@@ -99,10 +100,11 @@ public:
       else if (buf->contains("configureService") && (*buf)["configureService"].is_object())
       {
         const auto& cfg = (*buf)["configureService"];
-        if (cfg.contains("instanceId") && cfg.contains("state") && m_subservices)
+        if (cfg.contains("instanceId") && cfg.contains("state") && m_subservices.current())
         {
+          const auto& nested = m_subservices.current();
           const std::string id = cfg["instanceId"].get<std::string>();
-          for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+          for (auto it = nested->begin(); it != nested->end(); ++it)
           {
             if ((*it)->getId() == id)
             {
@@ -125,9 +127,9 @@ public:
   json getState() const override
   {
     json pipeline = json::array();
-    if (m_subservices)
+    if (const auto nested = m_subservices.view())
     {
-      for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+      for (auto it = nested->begin(); it != nested->end(); ++it)
       {
         pipeline.push_back(json{
           {"serviceId", (*it)->getServiceId()},
@@ -278,12 +280,15 @@ private:
     UInt32 frameCount = 0;
     CoreAudioGetBufferSize(device, &frameCount);
 
+    // Declared before the buffer and so let go after it: a replaced pipeline
+    // then still holds the buffer, and this thread is not the one to free it.
+    const auto nested = pThis->m_subservices.view();
     std::shared_ptr<FloatRingBuffer> rb;
 
-    if (pThis->m_subservices && !pThis->m_subservices->empty())
+    if (nested && !nested->empty())
     {
       // Subservices provide the audio — no downstream connection required.
-      auto data = pThis->m_subservices->process(json{{"frameCount", frameCount}, {"channelCount", channelCount}});
+      auto data = nested->process(json{{"frameCount", frameCount}, {"channelCount", channelCount}});
       rb = getRingBufferFromData(data);
     }
     else if (pThis->isConnected())
@@ -332,9 +337,10 @@ private:
 
   void syncSubserviceStates()
   {
-    if (!m_subservices)
+    const auto& nested = m_subservices.current();
+    if (!nested)
       return;
-    for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+    for (auto it = nested->begin(); it != nested->end(); ++it)
     {
       const auto& svc = *it;
       for (auto& cfg : m_subserviceConfig)
@@ -353,7 +359,7 @@ private:
     json arr = json::array();
     for (const auto& cfg : m_subserviceConfig)
       arr.push_back(cfg);
-    m_subservices = createSubRuntime(arr);
+    m_subservices.publish(createSubRuntime(arr));
   }
 
 protected:
@@ -370,7 +376,7 @@ private:
   double m_preferredSampleRate = 0.0;
   UInt32 m_preferredBufferSize = 0;
 
-  std::shared_ptr<SubRuntime> m_subservices;
+  Published<SubRuntime> m_subservices{*this};
   std::vector<json> m_subserviceConfig;
 };
 

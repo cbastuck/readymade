@@ -8,6 +8,7 @@
 #include <types/data.h>
 
 #include "../address.h"
+#include "../published.h"
 #include "../sub_runtime.h"
 #include "../uuid.h"
 
@@ -124,10 +125,11 @@ public:
     else if (j->contains("configureService") && (*j)["configureService"].is_object())
     {
       const auto& cfg = (*j)["configureService"];
-      if (cfg.contains("instanceId") && cfg.contains("state") && m_pipeline)
+      if (cfg.contains("instanceId") && cfg.contains("state") && m_pipeline.current())
       {
+        const auto& nested = m_pipeline.current();
         const std::string id = cfg["instanceId"].get<std::string>();
-        for (auto it = m_pipeline->begin(); it != m_pipeline->end(); ++it)
+        for (auto it = nested->begin(); it != nested->end(); ++it)
         {
           if ((*it)->getId() == id)
           {
@@ -145,9 +147,9 @@ public:
   json getState() const override
   {
     json pipeline = json::array();
-    if (m_pipeline)
+    if (const auto nested = m_pipeline.view())
     {
-      for (auto it = m_pipeline->begin(); it != m_pipeline->end(); ++it)
+      for (auto it = nested->begin(); it != nested->end(); ++it)
       {
         const auto& svc = *it;
         pipeline.push_back(json{
@@ -169,14 +171,15 @@ public:
 
   Data process(Data data) override
   {
-    if (!m_pipeline || m_pipeline->empty())
+    const auto nested = m_pipeline.view();
+    if (!nested || nested->empty())
     {
       // A scope that passes nothing on passes nothing on when there is nothing
       // to run either: what leaves this service is the board author's to say,
       // and it does not become the input again because the pipeline was empty.
       return m_stopPropagation ? Data(Null()) : data;
     }
-    auto result = m_pipeline->process(data);
+    auto result = nested->process(data);
     return m_stopPropagation ? Data(Null()) : result;
   }
 
@@ -187,28 +190,30 @@ public:
   // scope but not read what the scope is doing.
   std::shared_ptr<Service> findNested(const std::string& instanceId) const override
   {
-    return m_pipeline ? m_pipeline->find(instanceId) : nullptr;
+    const auto nested = m_pipeline.view();
+    return nested ? nested->find(instanceId) : nullptr;
   }
 
   // Enters this service's pipeline at one of its services. The nested pipeline
   // is a chain like any other, so this is processAt one level down.
   bool processNested(const std::string& address, Data data, Data& result) override
   {
-    if (!m_pipeline)
+    const auto nested = m_pipeline.view();
+    if (!nested)
       return false;
 
     const auto segments = splitAddress(address);
     if (segments.empty())
       return false;
 
-    auto svc = m_pipeline->find(segments[0]);
+    auto svc = nested->find(segments[0]);
     if (!svc)
       return false;
 
     if (segments.size() > 1)
       return svc->processNested(restOfAddress(segments, 1), data, result);
 
-    result = m_pipeline->processFrom(*svc, data, /*advanceBefore=*/false);
+    result = nested->processFrom(*svc, data, /*advanceBefore=*/false);
     return true;
   }
 
@@ -221,7 +226,7 @@ protected:
     : Service(instanceId, instanceName)
   {}
 
-  const std::shared_ptr<SubRuntime>& pipeline() const { return m_pipeline; }
+  Published<SubRuntime>::View pipeline() const { return m_pipeline.view(); }
   bool stopsPropagation() const { return m_stopPropagation; }
 
 private:
@@ -229,9 +234,10 @@ private:
   // so that reconfigured sub-services don't lose their settings.
   void syncStates()
   {
-    if (!m_pipeline)
+    const auto& nested = m_pipeline.current();
+    if (!nested)
       return;
-    for (auto it = m_pipeline->begin(); it != m_pipeline->end(); ++it)
+    for (auto it = nested->begin(); it != nested->end(); ++it)
     {
       const auto& svc = *it;
       for (auto& cfg : m_pipelineConfig)
@@ -245,14 +251,16 @@ private:
     }
   }
 
-  // Tear down the current SubRuntime and recreate it from m_pipelineConfig.
+  // Recreate the SubRuntime from m_pipelineConfig, and put it in the place of
+  // the current one, which a run may be in the middle of.
   void rebuild()
   {
     json arr = json::array();
     for (const auto& cfg : m_pipelineConfig)
       arr.push_back(cfg);
-    m_pipeline = createSubRuntime(arr);
-    applyPipelineSettings();
+    auto next = createSubRuntime(arr);
+    applySettingsTo(*next);
+    m_pipeline.publish(std::move(next));
   }
 
   // What this scope keeps to itself, and what leaves it.
@@ -262,14 +270,18 @@ private:
   // with the defaults rather than with what the board said.
   void applyPipelineSettings()
   {
-    if (!m_pipeline)
-      return;
-    m_pipeline->setStopPropagation(m_stopPropagation);
-    if (m_scopeSlots == "own")
-      m_pipeline->shareSlots(m_slots);
+    if (m_pipeline.current())
+      applySettingsTo(*m_pipeline.current());
   }
 
-  std::shared_ptr<SubRuntime> m_pipeline;
+  void applySettingsTo(SubRuntime& pipeline)
+  {
+    pipeline.setStopPropagation(m_stopPropagation);
+    if (m_scopeSlots == "own")
+      pipeline.shareSlots(m_slots);
+  }
+
+  Published<SubRuntime>       m_pipeline{*this};
   std::vector<json>           m_pipelineConfig;
   // Whether what this pipeline produced leaves this service. A scope that ends
   // here rather than feeding the services after it: the two flows on one

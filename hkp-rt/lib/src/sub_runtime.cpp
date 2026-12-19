@@ -114,6 +114,8 @@ Data SubRuntime::processFrom(const Service& svc, Data data,
                               bool advanceBefore,
                               std::function<void(Data)> callback)
 {
+  // A service here may emit from a thread of its own, with no run around it.
+  const HostUse use(&m_parent);
   auto it = findServiceById(svc.getId());
   if (it == m_services.cend())
     throw std::runtime_error("SubRuntime::processFrom: service not found in sub-runtime");

@@ -151,9 +151,9 @@ In `getState()`:
 
 ```cpp
 json pipeline = json::array();
-if (m_subservices)
+if (const auto nested = m_subservices.view())
 {
-  for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+  for (auto it = nested->begin(); it != nested->end(); ++it)
   {
     pipeline.push_back(json{
       {"serviceId", (*it)->getServiceId()},
@@ -167,11 +167,25 @@ if (m_subservices)
 Required members:
 
 ```cpp
-std::shared_ptr<SubRuntime> m_subservices;
+Published<SubRuntime> m_subservices{*this};
 std::vector<json> m_subserviceConfig;
 ```
 
-Include `"../sub_runtime.h"` and `"../uuid.h"`.
+`process()` may be in the middle of the pipeline on one thread while `configure()`
+replaces it on another, so it is held in a `Published` and never in a plain
+`shared_ptr`. `rebuildSubservices()` publishes the new one, and everything that
+reads or runs it takes a view and keeps it for as long as it uses the pipeline:
+
+```cpp
+// rebuildSubservices():
+m_subservices.publish(createSubRuntime(json(m_subserviceConfig)));
+
+// process():
+const auto nested = m_subservices.view();
+return nested && !nested->empty() ? nested->process(data) : data;
+```
+
+Include `"../published.h"` and `"../uuid.h"`.
 
 ---
 

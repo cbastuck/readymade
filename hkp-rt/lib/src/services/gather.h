@@ -178,7 +178,7 @@ public:
       items.push_back(std::move(value));
     m_collecting.erase(found);
 
-    const auto& nested = pipeline();
+    const auto nested = pipeline();
     if (!nested || nested->empty())
       return stopsPropagation() ? Data(Null()) : Data(items);
     auto result = nested->process(json{{"group", group}, {"items", std::move(items)}});

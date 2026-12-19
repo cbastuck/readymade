@@ -52,11 +52,13 @@ public:
   // to the new SubRuntime so that next() / nextAsync() work inside it.
   // See sub_runtime.h for the config schema and usage.
   //
+  //   Published<SubRuntime> m_pipeline{*this};   // published.h
+  //
   //   // configure():
-  //   m_pipeline = createSubRuntime((*j)["pipeline"]);
+  //   m_pipeline.publish(createSubRuntime((*j)["pipeline"]));
   //
   //   // process():
-  //   return m_pipeline->process(data);
+  //   return m_pipeline.view()->process(data);
   //
   std::shared_ptr<SubRuntime> createSubRuntime(const json& servicesConfig);
 

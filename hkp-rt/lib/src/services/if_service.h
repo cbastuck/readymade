@@ -6,6 +6,7 @@
 #include <service.h>
 #include <types/data.h>
 
+#include "../published.h"
 #include "../sub_runtime.h"
 #include "../uuid.h"
 
@@ -105,9 +106,9 @@ public:
   json getState() const override
   {
     json pipeline = json::array();
-    if (m_pipeline)
+    if (const auto nested = m_pipeline.view())
     {
-      for (auto it = m_pipeline->begin(); it != m_pipeline->end(); ++it)
+      for (auto it = nested->begin(); it != nested->end(); ++it)
       {
         const auto& svc = *it;
         pipeline.push_back(json{
@@ -128,10 +129,11 @@ public:
     // Condition true: run sub-pipeline and early-return its result.
     // makeEarlyReturn stops the outer pipeline loop so downstream outer
     // services (e.g. filesystem) are never called.
-    if (!m_pipeline || m_pipeline->empty())
+    const auto nested = m_pipeline.view();
+    if (!nested || nested->empty())
       return makeEarlyReturn(data);
 
-    return makeEarlyReturn(m_pipeline->process(data));
+    return makeEarlyReturn(nested->process(data));
   }
 
 protected:
@@ -178,9 +180,10 @@ private:
 
   void syncStates()
   {
-    if (!m_pipeline)
+    const auto& nested = m_pipeline.current();
+    if (!nested)
       return;
-    for (auto it = m_pipeline->begin(); it != m_pipeline->end(); ++it)
+    for (auto it = nested->begin(); it != nested->end(); ++it)
     {
       const auto& svc = *it;
       for (auto& cfg : m_pipelineConfig)
@@ -199,11 +202,11 @@ private:
     json arr = json::array();
     for (const auto& cfg : m_pipelineConfig)
       arr.push_back(cfg);
-    m_pipeline = createSubRuntime(arr);
+    m_pipeline.publish(createSubRuntime(arr));
   }
 
   json                        m_condition = json::object();
-  std::shared_ptr<SubRuntime> m_pipeline;
+  Published<SubRuntime>       m_pipeline{*this};
   std::vector<json>           m_pipelineConfig;
 };
 

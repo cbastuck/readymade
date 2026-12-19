@@ -72,7 +72,9 @@ public:
     s_release.get_future().wait();
     return s_pulls ? next(data) : data;
   }
+  void shutdown() override { s_shutDown = true; }
   static void reset(bool pulls) {
+    s_shutDown = false;
     s_entered = std::promise<void>();
     s_release = std::promise<void>();
     s_pulls = pulls;
@@ -81,6 +83,7 @@ public:
   static inline std::promise<void> s_release;
   static inline bool s_pulls = false;
   static inline std::atomic<bool> s_alive{false};
+  static inline std::atomic<bool> s_shutDown{false};
   static inline std::atomic<std::thread::id> s_destroyedOn{};
 };
 
@@ -131,6 +134,10 @@ public:
   static inline bool s_lastWasNull = false;
 };
 
+json nested(const std::string& serviceId, const std::string& id) {
+  return {{"serviceId", serviceId}, {"instanceId", id}};
+}
+
 json service(const std::string& serviceId, const std::string& id) {
   return {{"serviceId", serviceId}, {"uuid", id}};
 }
@@ -155,13 +162,59 @@ void append(App& app, const std::string& serviceId, const std::string& id) {
 
 using Ids = std::vector<std::string>;
 
+// What every service holding a pipeline takes into it: a value for an If to
+// match, a key for a cache, a whole group for a Gather.
+const json INPUT = {
+  {"value", 1}, {"key", "k"}, {"cacheOptions", {{"strategy", "no-cache"}}},
+  {"item", 1}, {"group", "g"}, {"index", 0}, {"total", 1},
+};
+
+// A service holding a pipeline: what it is configured with besides, and where
+// in its configuration the pipeline goes.
+struct Holder {
+  std::string serviceId;
+  json config;
+  json::json_pointer pipelineAt;
+
+  json with(json pipeline) const {
+    auto result = config;
+    result[pipelineAt] = std::move(pipeline);
+    return result;
+  }
+  // The pipeline alone. A track is named by the list it is in.
+  json edit(json pipeline) const {
+    if (pipelineAt.to_string().starts_with("/tracks"))
+      return with(std::move(pipeline));
+    json result;
+    result[pipelineAt] = std::move(pipeline);
+    return result;
+  }
+};
+
+const Holder SUB_SERVICE{"sub-service", json::object(), "/pipeline"_json_pointer};
+const Holder ITERATOR{"iterator", json::object(), "/pipeline"_json_pointer};
+const Holder GATHER{"gather", json::object(), "/pipeline"_json_pointer};
+const Holder IF{"if", {{"condition", {{"value", 1}}}}, "/pipeline"_json_pointer};
+const Holder CACHE{"cache-subservices", {{"key", "key"}}, "/pipeline"_json_pointer};
+const Holder TRACK{"tracks", {{"tracks", json::array({json{{"name", "t"}}})}},
+                   "/tracks/0/pipeline"_json_pointer};
+const Holder REDUCER{"tracks", {{"tracks", json::array({json{{"name", "t"}}})}},
+                     "/reduce"_json_pointer};
+const Holder ENDPOINT{"http-server-subservices", {{"port", 0}, {"bypass", false}},
+                      "/onProcess"_json_pointer};
+
+json holding(const Holder& holder, const std::string& id, json pipeline) {
+  return {{"serviceId", holder.serviceId}, {"uuid", id}, {"instanceId", id},
+          {"state", holder.with(std::move(pipeline))}};
+}
+
 // A run that is held inside the gate, on a thread of its own.
 struct HeldRun {
   explicit HeldRun(App& app, bool pulls = false) {
     Gate::reset(pulls);
     thread = std::thread([this, &app] {
       id = std::this_thread::get_id();
-      result = app.processRuntime("rt-1", Data(json{{"value", 1}}));
+      result = app.processRuntime("rt-1", Data(INPUT));
     });
     Gate::s_entered.get_future().wait();
   }
@@ -277,4 +330,80 @@ TEST_CASE("services are added, moved and removed while a source emits", "[runtim
   reader.join();
   REQUIRE(ran);
   REQUIRE(app->getServices("rt-1").size() == 3);
+}
+
+TEST_CASE("a run goes on through the nested pipeline it entered", "[runtime][edit][nested]") {
+  const auto holder = GENERATE(SUB_SERVICE, ITERATOR, GATHER, IF, CACHE, TRACK, REDUCER, ENDPOINT);
+  CAPTURE(holder.serviceId, holder.pipelineAt.to_string());
+  auto app = appWith(json::array({holding(holder, "outer", json::array({
+    nested(Gate::serviceId(), "gate"), nested(Step::serviceId(), "old"),
+  }))}));
+  HeldRun run(*app);
+
+  app->configureService("rt-1", "outer",
+                        holder.edit(json::array({nested(Step::serviceId(), "new")})));
+  // What the replaced pipeline drives itself ends with the edit.
+  REQUIRE(Gate::s_shutDown);
+  REQUIRE(Gate::s_alive);
+
+  const bool removed = GENERATE(false, true);
+  if (removed) {
+    // The service goes as well, with a run still in the pipeline it held.
+    REQUIRE_FALSE(app->removeService("rt-1", "outer").is_null());
+  }
+  run.finish();
+  REQUIRE(g_trace.take() == Ids{"gate", "old"});
+  REQUIRE(waitUntil([] { return !Gate::s_alive; }));
+  REQUIRE(Gate::s_destroyedOn.load() != run.id);
+
+  app->processRuntime("rt-1", Data(INPUT));
+  REQUIRE(g_trace.take() == (removed ? Ids{} : Ids{"new"}));
+}
+
+TEST_CASE("a nested pipeline is edited while runs enter it", "[runtime][edit][nested][stress]") {
+  DeadlockWatchdog watchdog("editing a nested pipeline waits for its runs", 60);
+  const auto holder = GENERATE(SUB_SERVICE, IF, CACHE, TRACK, REDUCER);
+  CAPTURE(holder.serviceId, holder.pipelineAt.to_string());
+  const auto edited = [&holder](int steps) {
+    auto pipeline = json::array();
+    for (int i = 0; i < steps; ++i)
+      pipeline.push_back(nested(Step::serviceId(), "s" + std::to_string(i)));
+    return holder.edit(std::move(pipeline));
+  };
+  auto app = appWith(json::array({holding(holder, "outer", json::array())}));
+
+  std::atomic<bool> stop{false};
+  std::atomic<int> runs{0};
+  std::thread runner([&] {
+    while (!stop) {
+      app->processRuntime("rt-1", Data(INPUT));
+      if (++runs % 64 == 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  for (int i = 0; i < 150; ++i)
+    app->configureService("rt-1", "outer", edited(1 + i % 3));
+  const bool ran = waitUntil([&] { return runs > 100; });
+  stop = true;
+  runner.join();
+  REQUIRE(ran);
+}
+
+TEST_CASE("a nested pipeline is edited while a service beside it emits",
+          "[runtime][edit][nested][stress]") {
+  // The source's own thread enters the inner pipeline, with no run of the
+  // runtime around it.
+  DeadlockWatchdog watchdog("editing a nested pipeline waits for its runs", 60);
+  auto app = appWith(json::array({holding(SUB_SERVICE, "outer", json::array({
+    nested(Source::serviceId(), "source"),
+    holding(SUB_SERVICE, "inner", json::array({nested(Step::serviceId(), "a")})),
+  }))}));
+  app->configureService("rt-1", "outer.source", json{{"start", true}});
+  const int before = Source::s_runs;
+  for (int i = 0; i < 300; ++i) {
+    app->configureService("rt-1", "outer.inner",
+                          json{{"appendService", nested(Step::serviceId(), "b")}});
+    app->configureService("rt-1", "outer.inner", json{{"removeService", "b"}});
+  }
+  REQUIRE(waitUntil([&] { return Source::s_runs > before + 100; }));
 }

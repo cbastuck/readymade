@@ -13,6 +13,7 @@
 
 #include "./sha256_openssl.h"
 #include "../common/inja.h"
+#include "../published.h"
 #include "../sub_runtime.h"
 #include "../uuid.h"
 
@@ -98,10 +99,11 @@ public:
       else if (buf->contains("configureService") && (*buf)["configureService"].is_object())
       {
         const auto& cfg = (*buf)["configureService"];
-        if (cfg.contains("instanceId") && cfg.contains("state") && m_subservices)
+        if (cfg.contains("instanceId") && cfg.contains("state") && m_subservices.current())
         {
+          const auto& nested = m_subservices.current();
           const std::string id = cfg["instanceId"].get<std::string>();
-          for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+          for (auto it = nested->begin(); it != nested->end(); ++it)
           {
             if ((*it)->getId() == id)
             {
@@ -124,9 +126,9 @@ public:
   json getState() const override
   {
     json pipeline = json::array();
-    if (m_subservices)
+    if (const auto nested = m_subservices.view())
     {
-      for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+      for (auto it = nested->begin(); it != nested->end(); ++it)
       {
         const auto& svc = *it;
         pipeline.push_back(json{
@@ -357,21 +359,22 @@ private:
   Data processOnMiss(Data data)
   {
     Data input = data;
-    if (m_subservices && !m_subservices->empty())
+    if (const auto nested = m_subservices.view(); nested && !nested->empty())
     {
-      input = m_subservices->process(input);
+      input = nested->process(input);
     }
     return next(input);
   }
 
   void syncSubserviceStates()
   {
-    if (!m_subservices)
+    const auto& nested = m_subservices.current();
+    if (!nested)
     {
       return;
     }
 
-    for (auto it = m_subservices->begin(); it != m_subservices->end(); ++it)
+    for (auto it = nested->begin(); it != nested->end(); ++it)
     {
       const auto& svc = *it;
       for (auto& cfg : m_subserviceConfig)
@@ -392,7 +395,7 @@ private:
     {
       arr.push_back(cfg);
     }
-    m_subservices = createSubRuntime(arr);
+    m_subservices.publish(createSubRuntime(arr));
   }
 
   void updateExcludedRegex()
@@ -456,7 +459,7 @@ private:
   std::vector<std::string> m_excluded;
   std::vector<std::regex> m_excludedRegex;
 
-  std::shared_ptr<SubRuntime> m_subservices;
+  Published<SubRuntime> m_subservices{*this};
   std::vector<json> m_subserviceConfig;
 };
 

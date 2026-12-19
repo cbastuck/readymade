@@ -3,6 +3,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include <types/data.h>
 #include <types/message.h>
@@ -88,6 +89,15 @@ public:
   // Schedule processFrom to run on the host's event loop (non-blocking).
   virtual void scheduleProcessFrom(const Service& svc, Data data,
                                    bool advanceBefore = true) = 0;
+
+  // Between these two, nothing the host's services run is freed: what an edit
+  // replaced meanwhile is kept. Realtime-safe. See HostUse.
+  virtual void beginUse() const {}
+  virtual void endUse() const {}
+  // Takes what an edit replaced, to free it once nobody is in between, on a
+  // thread that may wait. Nobody may be able to reach it any more but those who
+  // already have. A host that runs nothing meanwhile lets go of it at once.
+  virtual void retire(std::shared_ptr<const void> replaced) {}
 
   // Run `fn` on the host's event loop — the thread pipelines run on. Safe to
   // call from any thread; it may allocate, so not from a realtime one (see
@@ -175,6 +185,34 @@ public:
   virtual std::shared_ptr<SubRuntime> createSubRuntime(
       const Service& ownerInParent,
       const json& servicesConfig) = 0;
+};
+
+// Holds in place what the services of a host run, for as long as it stands.
+// Without a host it does nothing.
+class HostUse
+{
+public:
+  HostUse() = default;
+  explicit HostUse(const RuntimeHost* host)
+    : m_host(host)
+  {
+    if (m_host)
+    {
+      m_host->beginUse();
+    }
+  }
+  ~HostUse()
+  {
+    if (m_host)
+    {
+      m_host->endUse();
+    }
+  }
+  HostUse(HostUse&& other) noexcept : m_host(std::exchange(other.m_host, nullptr)) {}
+  HostUse& operator=(HostUse&&) = delete;
+
+private:
+  const RuntimeHost* m_host = nullptr;
 };
 
 } // namespace hkp

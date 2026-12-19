@@ -289,14 +289,18 @@ void HttpServerSubservices::onNewSession(std::shared_ptr<Session> session,
   // Without a handler the rest of the board is the handler instead, and its
   // result is the answer.
   const auto requestRun = ProcessContext::newRun("mount");
-  const auto handler = entryFor(HttpEntry::kOnRequest);
-  if (handler && !handler->empty())
+  std::optional<Data> handled;
+  if (const auto handler = entryFor(HttpEntry::kOnRequest); handler && !handler->empty())
   {
-    Data answer = parentHost()
+    handled = parentHost()
       ? parentHost()->withContext(requestRun, [&handler, &data]() {
           return handler->process(data);
         })
       : handler->process(data);
+  }
+  if (handled)
+  {
+    const Data& answer = *handled;
     Data served = resolveAssetBody(answer);
     session->sendDataSync(served);
     // No callback: nothing downstream is awaited, because the caller has been
@@ -537,7 +541,8 @@ json HttpServerSubservices::configure(Data data)
 json HttpServerSubservices::pipelineState(const Pipeline& pipeline)
 {
   json state = json::array();
-  if (!pipeline.runtime)
+  const auto nested = pipeline.runtime.view();
+  if (!nested)
   {
     for (const auto& cfg : pipeline.config)
     {
@@ -550,7 +555,7 @@ json HttpServerSubservices::pipelineState(const Pipeline& pipeline)
     return state;
   }
 
-  for (auto it = pipeline.runtime->begin(); it != pipeline.runtime->end(); ++it)
+  for (auto it = nested->begin(); it != nested->end(); ++it)
   {
     const auto& svc = *it;
     state.push_back(json{
@@ -608,11 +613,11 @@ json HttpServerSubservices::getState() const
   // because it is the version an older runtime can still load.
   if (m_named)
   {
-    if (m_onProcess.runtime || !m_onProcess.config.empty())
+    if (m_onProcess.runtime.view() || !m_onProcess.config.empty())
     {
       state["onProcess"] = pipelineState(m_onProcess);
     }
-    if (m_onRequest.runtime || !m_onRequest.config.empty())
+    if (m_onRequest.runtime.view() || !m_onRequest.config.empty())
     {
       state["onRequest"] = pipelineState(m_onRequest);
     }
@@ -657,7 +662,7 @@ Data HttpServerSubservices::process(Data data)
     return data;
   }
 
-  const auto entry = isBypass() ? nullptr : entryFor(HttpEntry::kOnProcess);
+  const auto entry = isBypass() ? Published<SubRuntime>::View() : entryFor(HttpEntry::kOnProcess);
 
   // Routing only: what the pass's own pipeline returns carries on down the
   // chain. Whatever has to survive until a request arrives — a value this side
@@ -832,12 +837,13 @@ bool HttpServerSubservices::stop()
 
 void HttpServerSubservices::syncSubserviceStates(Pipeline& pipeline)
 {
-  if (!pipeline.runtime)
+  const auto& nested = pipeline.runtime.current();
+  if (!nested)
   {
     return;
   }
 
-  for (auto it = pipeline.runtime->begin(); it != pipeline.runtime->end(); ++it)
+  for (auto it = nested->begin(); it != nested->end(); ++it)
   {
     const auto& svc = *it;
     for (auto& cfg : pipeline.config)
@@ -858,13 +864,11 @@ void HttpServerSubservices::rebuildSubservices(Pipeline& pipeline)
   {
     arr.push_back(cfg);
   }
-  pipeline.runtime = createSubRuntime(arr);
+  auto next = createSubRuntime(arr);
   // Both entries hold in the same cells: that they can is the whole reason for
   // declaring them separately.
-  if (pipeline.runtime)
-  {
-    pipeline.runtime->shareSlots(m_slots);
-  }
+  next->shareSlots(m_slots);
+  pipeline.runtime.publish(std::move(next));
 }
 
 std::shared_ptr<Service> HttpServerSubservices::findNested(
@@ -872,9 +876,10 @@ std::shared_ptr<Service> HttpServerSubservices::findNested(
 {
   for (const auto* pipeline : {&m_onProcess, &m_onRequest})
   {
-    if (!pipeline->runtime)
+    const auto nested = pipeline->runtime.view();
+    if (!nested)
       continue;
-    if (auto found = pipeline->runtime->find(instanceId))
+    if (auto found = nested->find(instanceId))
       return found;
   }
   return nullptr;
@@ -886,7 +891,7 @@ HttpServerSubservices::Pipeline& HttpServerSubservices::entryPipeline(HttpEntry 
 }
 
 /**
- * The pipeline one side enters through, or null where that side has none.
+ * The pipeline one side enters through, or an empty view where it has none.
  *
  * This is where a legacy `mode` is read, and the only place it is: a board that
  * names its entries never reaches the table below.
@@ -902,21 +907,21 @@ HttpServerSubservices::Pipeline& HttpServerSubservices::entryPipeline(HttpEntry 
  * mount is one running thing, and duplicating it would give a board two of each
  * and a slot that never reaches itself.
  */
-std::shared_ptr<SubRuntime> HttpServerSubservices::entryFor(HttpEntry entry) const
+Published<SubRuntime>::View HttpServerSubservices::entryFor(HttpEntry entry) const
 {
   if (m_named)
   {
-    return entry == HttpEntry::kOnProcess ? m_onProcess.runtime : m_onRequest.runtime;
+    return (entry == HttpEntry::kOnProcess ? m_onProcess : m_onRequest).runtime.view();
   }
   if (m_mode == "process_on_data")
   {
-    return nullptr;
+    return {};
   }
   if (entry == HttpEntry::kOnProcess && m_mode != "process_on_both")
   {
-    return nullptr;
+    return {};
   }
-  return m_legacy.runtime;
+  return m_legacy.runtime.view();
 }
 
 void HttpServerSubservices::editPipeline(Pipeline& pipeline, const json& payload)
@@ -955,10 +960,11 @@ void HttpServerSubservices::editPipeline(Pipeline& pipeline, const json& payload
   else if (payload.contains("configureService") && payload["configureService"].is_object())
   {
     const auto& cfg = payload["configureService"];
-    if (cfg.contains("instanceId") && cfg.contains("state") && pipeline.runtime)
+    if (cfg.contains("instanceId") && cfg.contains("state") && pipeline.runtime.current())
     {
       const std::string id = cfg["instanceId"].get<std::string>();
-      for (auto it = pipeline.runtime->begin(); it != pipeline.runtime->end(); ++it)
+      const auto& nested = pipeline.runtime.current();
+      for (auto it = nested->begin(); it != nested->end(); ++it)
       {
         if ((*it)->getId() == id)
         {

@@ -137,11 +137,15 @@ Runtime::~Runtime()
   // process context, everything — is still fully alive. A worker's final emit()
   // then traverses a live pipeline; joining later (during member destruction)
   // would let it touch already-destroyed state.
-  ServiceList::Reader services(m_services);
-  for (const auto& svc : *services)
   {
-    svc->shutdown();
+    ServiceList::Reader services(m_services);
+    for (const auto& svc : *services)
+    {
+      svc->shutdown();
+    }
   }
+  // What edits replaced refers to the services and to this runtime.
+  m_services.reclaim();
 }
 
 void Runtime::reclaimLater()
@@ -341,23 +345,32 @@ RuntimeConfiguration Runtime::getConfiguration() const
 json Runtime::configureService(const std::string &instanceId, json config,
                                const ProcessContext* context)
 {
-  auto svc = resolveService(instanceId);
-  if (!svc)
+  json state;
   {
-    return false;
-  }
+    // Configured in place: the service may be removed meanwhile, or the
+    // pipeline it is nested in replaced.
+    const HostUse use(this);
+    auto svc = resolveService(instanceId);
+    if (!svc)
+    {
+      return false;
+    }
 
-  if (!context)
-  {
-    return svc->configure(config);
+    std::optional<ContextScope> scope;
+    if (context)
+    {
+      scope.emplace(this, context);
+    }
+    state = svc->configure(config);
   }
-
-  ContextScope scope(this, context);
-  return svc->configure(config);
+  // What this replaced is freed here, unless a run is still in it.
+  m_services.reclaim();
+  return state;
 }
 
 json Runtime::getServiceState(const std::string &instanceId) const
 {
+  const HostUse use(this);
   auto svc = resolveService(instanceId);
   if (!svc)
   {

@@ -493,7 +493,8 @@ patterns below possible.
 hkp-rt runs a board on several threads at once, and a board is edited while it
 runs. There a pass goes to its end through the services it started with: one
 added, moved or removed meanwhile changes the next pass, not the one in progress
-(`hkp-rt/lib/src/service_list.h`).
+(`hkp-rt/lib/src/service_list.h`). The same holds for a pipeline nested in a
+service, which keeps it in a `Published` (`hkp-rt/lib/src/published.h`).
 
 ### Control flow
 
