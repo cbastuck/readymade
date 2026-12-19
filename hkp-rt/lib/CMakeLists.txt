@@ -120,6 +120,7 @@ target_sources(${PROJECT_NAME}
       src/common/websocket_client_session.cpp
       src/common/link_socket.cpp
       src/common/link_socket.h
+      src/common/main_thread.cpp
       #services
       src/common/inja.h
       src/common/websocket_server.cpp

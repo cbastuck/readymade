@@ -4,6 +4,8 @@
 
 #include "./audio_plugin.h"
 
+#include "../common/main_thread.h"
+
 #import <AVFAudio/AVFAudio.h>
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AUAudioUnitImplementation.h>
@@ -18,7 +20,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <mutex>
+#include <functional>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -86,25 +89,26 @@ struct BufferList
   AudioBuffer second;
 };
 
-// Runs `fn` synchronously on the main thread (inline if already on it).
-void runOnMain(void (^fn)(void))
+// main_thread::run and main_thread::post for AppKit work, which expects an
+// autorelease pool around it.
+bool runOnMain(std::function<void()> work)
 {
-  if ([NSThread isMainThread])
-  {
+  return main_thread::run([work = std::move(work)]() {
     @autoreleasepool
     {
-      fn();
+      work();
     }
-  }
-  else
-  {
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      @autoreleasepool
-      {
-        fn();
-      }
-    });
-  }
+  });
+}
+
+void postToMain(std::function<void()> work)
+{
+  main_thread::post([work = std::move(work)]() {
+    @autoreleasepool
+    {
+      work();
+    }
+  });
 }
 
 // Ensures NSApplication is initialized so AppKit windows, views, and events
@@ -218,15 +222,34 @@ NSEventModifierFlags toModifierFlags(const UiInputEvent& ev)
   return flags;
 }
 
+// What an editor has on screen. Shared with the work sent to the main thread,
+// which may outlive the editor that asked for it. The AppKit objects are
+// touched on the main thread only; the atomics say the rest to other threads.
+struct EditorSurface
+{
+  // Declared first so it goes last: a view of a version 2 AU refers to the unit
+  // without keeping it.
+  AUAudioUnit* unit = nil;
+  NSWindow* window = nil;
+  NSView* view = nil;
+  NSViewController* controller = nil;
+  std::atomic<bool> open{false};
+  std::atomic<int> width{0};
+  std::atomic<int> height{0};
+  std::atomic<NSInteger> windowNumber{0};
+};
+
 // Offscreen-hosted macOS Audio Unit editor window: renders snapshots via
 // cacheDisplayInRect (no Screen Recording permission required) and injects
 // AppKit pointer/scroll/keyboard events via [NSApp postEvent:].
 class AudioUnitRemoteEditor final : public RemotePluginEditor
 {
 public:
+  // Made on the main thread, where its window is.
   explicit AudioUnitRemoteEditor(AUAudioUnit* unit)
-    : m_unit(unit)
+    : m_surface(std::make_shared<EditorSurface>())
   {
+    m_surface->unit = unit;
     open();
   }
 
@@ -237,14 +260,14 @@ public:
 
   bool isOpen() const override
   {
-    return m_open.load(std::memory_order_acquire);
+    return m_surface->open.load(std::memory_order_acquire);
   }
 
   std::pair<int, int> size() const override
   {
     return {
-      m_width.load(std::memory_order_acquire),
-      m_height.load(std::memory_order_acquire),
+      m_surface->width.load(std::memory_order_acquire),
+      m_surface->height.load(std::memory_order_acquire),
     };
   }
 
@@ -255,11 +278,15 @@ public:
       return std::nullopt;
     }
 
-    __block NSBitmapImageRep* capturedRep = nil;
-    __block int capWidth = 0;
-    __block int capHeight = 0;
-    runOnMain(^{
-      if (!m_window || !m_view)
+    struct Capture
+    {
+      NSBitmapImageRep* rep = nil;
+      int width = 0;
+      int height = 0;
+    };
+    auto capture = std::make_shared<Capture>();
+    const bool captured = runOnMain([surface = m_surface, capture]() {
+      if (!surface->window || !surface->view)
       {
         return;
       }
@@ -267,21 +294,21 @@ public:
       pumpEventsIfNotRunning(0.002);
 
       // Sync window size if an AUv2 view resized itself (e.g. plugin zoom button).
-      NSSize viewSize = m_view.frame.size;
+      NSSize viewSize = surface->view.frame.size;
       if (viewSize.width >= 1 && viewSize.height >= 1)
       {
-        const NSSize winSize = m_window.contentView.bounds.size;
+        const NSSize winSize = surface->window.contentView.bounds.size;
         if (std::fabs(viewSize.width - winSize.width) >= 1.0
             || std::fabs(viewSize.height - winSize.height) >= 1.0)
         {
-          [m_window setContentSize:viewSize];
-          m_view.frame = NSMakeRect(0, 0, viewSize.width, viewSize.height);
-          m_width.store(static_cast<int>(std::lround(viewSize.width)), std::memory_order_release);
-          m_height.store(static_cast<int>(std::lround(viewSize.height)), std::memory_order_release);
+          [surface->window setContentSize:viewSize];
+          surface->view.frame = NSMakeRect(0, 0, viewSize.width, viewSize.height);
+          surface->width.store(static_cast<int>(std::lround(viewSize.width)), std::memory_order_release);
+          surface->height.store(static_cast<int>(std::lround(viewSize.height)), std::memory_order_release);
         }
       }
 
-      NSView* target = m_window.contentView;
+      NSView* target = surface->window.contentView;
       [target layoutSubtreeIfNeeded];
       const NSRect bounds = target.bounds;
       if (bounds.size.width < 1 || bounds.size.height < 1)
@@ -306,12 +333,14 @@ public:
       [NSGraphicsContext restoreGraphicsState];
 
       [target cacheDisplayInRect:bounds toBitmapImageRep:rep];
-      capturedRep = rep;
-      capWidth = static_cast<int>(std::lround(bounds.size.width));
-      capHeight = static_cast<int>(std::lround(bounds.size.height));
+      capture->rep = rep;
+      capture->width = static_cast<int>(std::lround(bounds.size.width));
+      capture->height = static_cast<int>(std::lround(bounds.size.height));
     });
 
-    if (!capturedRep)
+    // Not captured when the main thread had no turn to give: it is waiting for
+    // this thread, or one like it.
+    if (!captured || !capture->rep)
     {
       return std::nullopt;
     }
@@ -324,12 +353,12 @@ public:
       NSData* encoded = nil;
       if (wantPng)
       {
-        encoded = [capturedRep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        encoded = [capture->rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
       }
       else
       {
         const float q = std::clamp(quality, 0.1f, 1.0f);
-        encoded = [capturedRep representationUsingType:NSBitmapImageFileTypeJPEG
+        encoded = [capture->rep representationUsingType:NSBitmapImageFileTypeJPEG
                                             properties:@{NSImageCompressionFactor: @(q)}];
       }
       if (!encoded || encoded.length == 0)
@@ -338,8 +367,8 @@ public:
       }
 
       UiFrame frame;
-      frame.width = capWidth;
-      frame.height = capHeight;
+      frame.width = capture->width;
+      frame.height = capture->height;
       frame.contentType = wantPng ? "image/png" : "image/jpeg";
       const auto* bytes = static_cast<const uint8_t*>(encoded.bytes);
       frame.bytes.assign(bytes, bytes + encoded.length);
@@ -354,8 +383,8 @@ public:
       return false;
     }
 
-    const int h = m_height.load(std::memory_order_acquire);
-    const NSInteger winNum = m_windowNumber.load(std::memory_order_acquire);
+    const int h = m_surface->height.load(std::memory_order_acquire);
+    const NSInteger winNum = m_surface->windowNumber.load(std::memory_order_acquire);
     if (h <= 0 || winNum <= 0)
     {
       return false;
@@ -370,7 +399,7 @@ public:
 
     // Note: [NSApp postEvent:atStart:NO] is thread-safe in AppKit and wakes up
     // modal tracking loops (e.g. NSSlider / NSButton mouseDown tracking) without
-    // deadlocking the HTTP thread waiting on dispatch_sync(main_queue).
+    // holding up the HTTP thread for as long as the tracking lasts.
     auto postMouse = [&](NSEventType type, double x, double y, int clicks, float pressure) {
       const NSInteger evNum = ++m_eventNumber;
       NSEvent* e = [NSEvent mouseEventWithType:type
@@ -451,10 +480,10 @@ public:
         {
           // Dispatch directly to the hit-tested view on main thread.
           const NSPoint pt = toWindowPoint(ev.x, ev.y);
-          dispatch_async(dispatch_get_main_queue(), ^{
-            if (m_window && m_window.contentView)
+          postToMain([surface = m_surface, pt, e]() {
+            if (surface->window && surface->window.contentView)
             {
-              NSView* hit = [m_window.contentView hitTest:pt];
+              NSView* hit = [surface->window.contentView hitTest:pt];
               if (hit)
               {
                 [hit scrollWheel:e];
@@ -495,25 +524,28 @@ public:
     return true;
   }
 
+  // Closed for callers at once, and taken off the screen when the main thread
+  // gets to it. Nobody waits for that: whoever closes an editor may hold what
+  // the main thread is waiting for.
   void close() override
   {
-    if (!m_open.exchange(false, std::memory_order_acq_rel))
+    if (!m_surface->open.exchange(false, std::memory_order_acq_rel))
     {
       return;
     }
-    m_windowNumber.store(0, std::memory_order_release);
-    runOnMain(^{
-      if (m_view)
+    m_surface->windowNumber.store(0, std::memory_order_release);
+    postToMain([surface = m_surface]() {
+      if (surface->view)
       {
-        [m_view removeFromSuperview];
-        m_view = nil;
+        [surface->view removeFromSuperview];
+        surface->view = nil;
       }
-      m_controller = nil;
-      if (m_window)
+      surface->controller = nil;
+      if (surface->window)
       {
-        [m_window orderOut:nil];
-        [m_window close];
-        m_window = nil;
+        [surface->window orderOut:nil];
+        [surface->window close];
+        surface->window = nil;
       }
     });
   }
@@ -521,109 +553,101 @@ public:
 private:
   void open()
   {
-    runOnMain(^{
-      ensureAppKitInitialized();
+    EditorSurface& surface = *m_surface;
+    ensureAppKitInitialized();
 
-      NSView* view = nil;
-      NSViewController* controller = nil;
-      NSSize initialSize = NSMakeSize(480, 320);
+    NSView* view = nil;
+    NSViewController* controller = nil;
+    NSSize initialSize = NSMakeSize(480, 320);
 
-      if ([m_unit isKindOfClass:[AUAudioUnitV2Bridge class]])
-      {
-        AudioUnit au = static_cast<AUAudioUnitV2Bridge*>(m_unit).audioUnit;
-        view = cocoaView(au, initialSize);
-        if (!view)
-        {
-          if (@available(macOS 11.0, *))
-          {
-            view = [[AUGenericView alloc] initWithAudioUnit:au
-                                               displayFlags:AUViewTitleDisplayFlag | AUViewPropertiesDisplayFlag | AUViewParametersDisplayFlag];
-          }
-        }
-      }
-      else
-      {
-        __block NSViewController* fetched = nil;
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        AUAudioUnit* unit = m_unit;
-        [m_unit requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
-          fetched = vc;
-          dispatch_semaphore_signal(done);
-        }];
-        if (waitSemaphore(done, 10.0))
-        {
-          if (fetched)
-          {
-            objc_setAssociatedObject(unit, &kCachedControllerKey, fetched, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-          }
-          else
-          {
-            fetched = objc_getAssociatedObject(unit, &kCachedControllerKey);
-          }
-          controller = fetched;
-          view = controller.view;
-        }
-      }
-
+    if ([surface.unit isKindOfClass:[AUAudioUnitV2Bridge class]])
+    {
+      AudioUnit au = static_cast<AUAudioUnitV2Bridge*>(surface.unit).audioUnit;
+      view = cocoaView(au, initialSize);
       if (!view)
       {
-        NSTextField* label = [NSTextField labelWithString:@"This Audio Unit provides no custom UI."];
-        label.alignment = NSTextAlignmentCenter;
-        view = label;
-        initialSize = NSMakeSize(360, 80);
+        if (@available(macOS 11.0, *))
+        {
+          view = [[AUGenericView alloc] initWithAudioUnit:au
+                                             displayFlags:AUViewTitleDisplayFlag | AUViewPropertiesDisplayFlag | AUViewParametersDisplayFlag];
+        }
       }
-
-      NSSize size = controller ? controller.preferredContentSize : NSZeroSize;
-      if (size.width < 1 || size.height < 1)
+    }
+    else
+    {
+      __block NSViewController* fetched = nil;
+      dispatch_semaphore_t done = dispatch_semaphore_create(0);
+      AUAudioUnit* unit = surface.unit;
+      [surface.unit requestViewControllerWithCompletionHandler:^(AUViewControllerBase* vc) {
+        fetched = vc;
+        dispatch_semaphore_signal(done);
+      }];
+      if (waitSemaphore(done, 10.0))
       {
-        size = view.frame.size;
+        if (fetched)
+        {
+          objc_setAssociatedObject(unit, &kCachedControllerKey, fetched, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        else
+        {
+          fetched = objc_getAssociatedObject(unit, &kCachedControllerKey);
+        }
+        controller = fetched;
+        view = controller.view;
       }
-      if (size.width < 1 || size.height < 1)
-      {
-        size = view.fittingSize;
-      }
-      if (size.width < 1 || size.height < 1)
-      {
-        size = initialSize;
-      }
+    }
 
-      // Position off-screen so the backing store & CALayer tree stay active
-      // without showing a window on the host's display or stealing focus.
-      const NSRect frame = NSMakeRect(-16000, -16000, size.width, size.height);
-      m_window = [[NSWindow alloc] initWithContentRect:frame
-                                             styleMask:NSWindowStyleMaskBorderless
-                                               backing:NSBackingStoreBuffered
-                                                 defer:NO];
-      m_window.releasedWhenClosed = NO;
-      m_window.opaque = YES;
-      m_window.backgroundColor = [NSColor windowBackgroundColor];
-      m_window.ignoresMouseEvents = NO;
-      m_window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle;
+    if (!view)
+    {
+      NSTextField* label = [NSTextField labelWithString:@"This Audio Unit provides no custom UI."];
+      label.alignment = NSTextAlignmentCenter;
+      view = label;
+      initialSize = NSMakeSize(360, 80);
+    }
 
-      view.frame = NSMakeRect(0, 0, size.width, size.height);
-      view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-      [m_window.contentView addSubview:view];
-      [m_window orderBack:nil];
-      [m_window.contentView layoutSubtreeIfNeeded];
+    NSSize size = controller ? controller.preferredContentSize : NSZeroSize;
+    if (size.width < 1 || size.height < 1)
+    {
+      size = view.frame.size;
+    }
+    if (size.width < 1 || size.height < 1)
+    {
+      size = view.fittingSize;
+    }
+    if (size.width < 1 || size.height < 1)
+    {
+      size = initialSize;
+    }
 
-      m_controller = controller;
-      m_view = view;
-      m_width.store(static_cast<int>(std::lround(size.width)), std::memory_order_release);
-      m_height.store(static_cast<int>(std::lround(size.height)), std::memory_order_release);
-      m_windowNumber.store(m_window.windowNumber, std::memory_order_release);
-      m_open.store(true, std::memory_order_release);
-      pumpEventsIfNotRunning(0.01);
-    });
+    // Position off-screen so the backing store & CALayer tree stay active
+    // without showing a window on the host's display or stealing focus.
+    const NSRect frame = NSMakeRect(-16000, -16000, size.width, size.height);
+    surface.window = [[NSWindow alloc] initWithContentRect:frame
+                                                 styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+    surface.window.releasedWhenClosed = NO;
+    surface.window.opaque = YES;
+    surface.window.backgroundColor = [NSColor windowBackgroundColor];
+    surface.window.ignoresMouseEvents = NO;
+    surface.window.collectionBehavior = NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle;
+
+    view.frame = NSMakeRect(0, 0, size.width, size.height);
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [surface.window.contentView addSubview:view];
+    [surface.window orderBack:nil];
+    [surface.window.contentView layoutSubtreeIfNeeded];
+
+    surface.controller = controller;
+    surface.view = view;
+    surface.width.store(static_cast<int>(std::lround(size.width)), std::memory_order_release);
+    surface.height.store(static_cast<int>(std::lround(size.height)), std::memory_order_release);
+    surface.windowNumber.store(surface.window.windowNumber, std::memory_order_release);
+    surface.open.store(true, std::memory_order_release);
+    pumpEventsIfNotRunning(0.01);
   }
 
-  AUAudioUnit* m_unit = nil;
-  NSWindow* m_window = nil;
-  NSView* m_view = nil;
-  NSViewController* m_controller = nil;
-  std::atomic<bool> m_open{false};
-  std::atomic<int> m_width{0};
-  std::atomic<int> m_height{0};
-  std::atomic<NSInteger> m_windowNumber{0};
+  std::shared_ptr<EditorSurface> m_surface;
   std::atomic<int> m_buttonDown{0};
   std::atomic<NSInteger> m_eventNumber{1};
 };
@@ -870,27 +894,48 @@ public:
 
   bool hasEditor() override { return true; }
 
+  // Null when the main thread had no turn to give, or is opening it already.
   std::shared_ptr<RemotePluginEditor> openEditor() override
   {
-    std::lock_guard<std::mutex> lock(m_editorMutex);
-    if (!m_editor || !m_editor->isOpen())
-    {
-      m_editor = std::make_shared<AudioUnitRemoteEditor>(m_unit);
-    }
-    return m_editor;
+    auto opened = std::make_shared<std::shared_ptr<AudioUnitRemoteEditor>>();
+    const bool ran = runOnMain([slot = m_editor, unit = m_unit, opened]() {
+      if (slot->editor && slot->editor->isOpen())
+      {
+        *opened = slot->editor;
+        return;
+      }
+      // Waiting for a version 3 AU's view turns the run loop, so another caller
+      // can arrive here before the first is done, and so can a close.
+      if (slot->opening)
+      {
+        return;
+      }
+      slot->opening = true;
+      const auto closes = slot->closes;
+      auto made = std::make_shared<AudioUnitRemoteEditor>(unit);
+      slot->opening = false;
+      if (slot->closes != closes)
+      {
+        made->close();
+        return;
+      }
+      slot->editor = made;
+      *opened = std::move(made);
+    });
+    return ran ? *opened : nullptr;
   }
 
+  // Never waits for the main thread: a plugin is let go of by whoever replaces
+  // it, under the lock that the main thread may be waiting for.
   void closeEditor() override
   {
-    std::shared_ptr<AudioUnitRemoteEditor> ed;
-    {
-      std::lock_guard<std::mutex> lock(m_editorMutex);
-      ed = std::move(m_editor);
-    }
-    if (ed)
-    {
-      ed->close();
-    }
+    postToMain([slot = m_editor]() {
+      ++slot->closes;
+      if (auto editor = std::move(slot->editor))
+      {
+        editor->close();
+      }
+    });
   }
 
 protected:
@@ -1000,8 +1045,15 @@ private:
   Transport m_transport;
   double m_sampleTime = 0.0;
 
-  std::mutex m_editorMutex;
-  std::shared_ptr<AudioUnitRemoteEditor> m_editor;
+  // The editor, if one is open. Touched on the main thread only, and shared
+  // with the work sent there, which may outlive the plugin.
+  struct EditorSlot
+  {
+    std::shared_ptr<AudioUnitRemoteEditor> editor;
+    bool opening = false;
+    unsigned int closes = 0;
+  };
+  std::shared_ptr<EditorSlot> m_editor = std::make_shared<EditorSlot>();
 };
 
 } // namespace

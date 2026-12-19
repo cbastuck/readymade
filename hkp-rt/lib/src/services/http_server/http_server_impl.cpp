@@ -3,6 +3,8 @@
 #include "./http_listener.h"
 #include "./http_session.h"
 
+#include "../../common/main_thread.h"
+
 namespace net = boost::asio;
 namespace beast = boost::beast;
 namespace http = beast::http;
@@ -23,6 +25,22 @@ namespace {
 constexpr std::size_t kHttpWorkerThreads = 4;
 }
 
+void HttpServerImpl::joinThreads()
+{
+  // A request being answered may need the main thread — a plugin's editor does
+  // — which is where an app stops a service. It is let go rather than waited
+  // for, since it would be waiting for this.
+  main_thread::Blocked blocked;
+  for (auto& t : m_threads)
+  {
+    if (t.joinable())
+    {
+      t.join();
+    }
+  }
+  m_threads.clear();
+}
+
 unsigned short HttpServerImpl::start()
 {
   // A previous run has to be fully unwound before this one is set up: the io
@@ -32,11 +50,7 @@ unsigned short HttpServerImpl::start()
   {
     m_work_guard.reset();
     m_ioc.stop();
-    for (auto& t : m_threads)
-    {
-      if (t.joinable()) t.join();
-    }
-    m_threads.clear();
+    joinThreads();
   }
 
   // Both of these belong to the thread that owns the context rather than to the
@@ -105,11 +119,7 @@ bool HttpServerImpl::startMounted()
   {
     m_work_guard.reset();
     m_ioc.stop();
-    for (auto& t : m_threads)
-    {
-      if (t.joinable()) t.join();
-    }
-    m_threads.clear();
+    joinThreads();
   }
   m_ioc.restart();
   m_work_guard = std::make_shared<net::executor_work_guard<net::io_context::executor_type>>(net::make_work_guard(m_ioc));
@@ -193,14 +203,7 @@ bool HttpServerImpl::stop()
   {
     return false;
   }
-  for (auto& t : m_threads)
-  {
-    if (t.joinable())
-    {
-      t.join();
-    }
-  }
-  m_threads.clear();
+  joinThreads();
   return true;
 }
 

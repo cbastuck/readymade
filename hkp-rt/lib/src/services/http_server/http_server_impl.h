@@ -50,6 +50,10 @@ public:
   boost::asio::io_context& getIOContext() { return m_ioc; }
 
 private:
+  // Waits for every thread serving requests to finish. The io context has to be
+  // stopped already.
+  void joinThreads();
+
   std::mutex m_sessionsMutex;
   std::array<std::shared_ptr<Session>, 128> m_sessions;
 

@@ -1,10 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <boost/asio/connect.hpp>
@@ -573,6 +580,189 @@ TEST_CASE("instrument exposes remote plugin UI frames, input injection, and para
   REQUIRE((*closeJson)["open"] == false);
 
   server->configure(Data(json{{"bypass", true}}));
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// The main thread and the endpoint's threads never wait on each other.
+//
+// An app embedding this runtime configures, reads and stops a board's services
+// on its main thread, and a plugin's editor can only be touched there. An
+// endpoint thread that waits for the main thread while the main thread waits
+// for it leaves the app frozen for good.
+//
+// Catch2 runs a test on the main thread, so a test here stands for the app:
+// nothing serves the main queue unless the test does.
+// ──────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+// Ends the process when a test is still running after `seconds`. A main thread
+// that is deadlocked cannot be unwound, so there is no failing more gently.
+class DeadlockWatchdog
+{
+public:
+  explicit DeadlockWatchdog(const char* what, int seconds = 8)
+    : m_thread([this, what, seconds]() {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        if (!m_cv.wait_for(lock, std::chrono::seconds(seconds), [this]() { return m_done; }))
+        {
+          std::fprintf(stderr, "DEADLOCK: %s\n", what);
+          std::fflush(stderr);
+          std::_Exit(1);
+        }
+      })
+  {
+  }
+
+  ~DeadlockWatchdog()
+  {
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_done = true;
+    }
+    m_cv.notify_all();
+    m_thread.join();
+  }
+
+private:
+  std::mutex m_mutex;
+  std::condition_variable m_cv;
+  bool m_done = false;
+  std::thread m_thread;
+};
+
+// Sends a request from a thread of its own and keeps the status it was answered
+// with: 0 until then, and -1 when the connection ended without an answer.
+class BackgroundRequest
+{
+public:
+  BackgroundRequest(unsigned short port, const std::string& head, const std::string& body)
+    : m_thread([this, port, head, body]() { m_status = send(port, head, body); })
+  {
+  }
+  ~BackgroundRequest() { m_thread.join(); }
+
+  int status() const { return m_status; }
+
+private:
+  // Catch2's assertions belong to the test's thread, so nothing is asserted here.
+  static int send(unsigned short port, const std::string& head, const std::string& body)
+  {
+    namespace net = boost::asio;
+    using tcp = net::ip::tcp;
+    boost::system::error_code ec;
+    net::io_context ioc;
+    tcp::socket sock(ioc);
+    sock.connect(tcp::endpoint(net::ip::make_address("127.0.0.1"), port), ec);
+    const std::string request = head + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+      + "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size())
+      + "\r\n\r\n" + body;
+    net::write(sock, net::buffer(request), ec);
+    std::string reply;
+    net::read(sock, net::dynamic_buffer(reply), ec);
+    const auto space = reply.find(' ');
+    return space == std::string::npos ? -1 : std::atoi(reply.c_str() + space + 1);
+  }
+
+  std::atomic<int> m_status{0};
+  std::thread m_thread;
+};
+
+// An online endpoint whose instrument has its editor open.
+struct EndpointWithEditor
+{
+  nested_fixture::NestedHost host;
+  std::shared_ptr<Instrument> inst = std::make_shared<Instrument>("inst");
+  std::shared_ptr<HttpServerSubservices> server =
+    std::make_shared<HttpServerSubservices>("remote-inst-threads");
+  unsigned short port = 0;
+
+  EndpointWithEditor()
+  {
+    host.instances["inst"] = inst;
+    host.addService(server);
+    server->configure(Data(json{
+      {"port", 0},
+      {"bypass", false},
+      {"onRequest", json::array({
+        json{
+          {"instanceId", "inst"},
+          {"serviceId", "instrument"},
+          {"state", {
+            {"pluginFormat", "au"},
+            {"pluginId", kAppleDlsId},
+            {"sampleRate", 44100},
+            {"blockSize", 512},
+            {"channels", 2},
+          }},
+        },
+      })},
+    }));
+    port = server->getState()["port"].get<unsigned short>();
+    REQUIRE(port > 0);
+
+    auto opened = getJSONFromData(inst->process(Data(json{
+      {"meta", {{"method", "GET"}, {"path", "/ui"}, {"query", json::object()}}},
+    })));
+    REQUIRE(opened);
+    REQUIRE((*opened)["open"] == true);
+  }
+};
+
+} // namespace
+
+TEST_CASE("a caller changing the sample rate does not deadlock with the main thread reading state",
+          "[instrument][au][http][ui][threads]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  EndpointWithEditor endpoint;
+  DeadlockWatchdog watchdog("the plugin reload waits for the main thread, which waits for the instrument");
+
+  // A DAW running at another rate than the board: the plugin is reloaded on an
+  // endpoint thread, and its open editor with it.
+  BackgroundRequest render(endpoint.port, "POST /render",
+                           json{{"sampleRate", 48000}, {"frameCount", 256}}.dump());
+  while (render.status() == 0)
+  {
+    endpoint.inst->getState();
+    std::this_thread::yield();
+  }
+
+  REQUIRE(render.status() == 200);
+  const auto state = endpoint.inst->getState();
+  REQUIRE(state["sampleRate"] == 48000.0);
+  REQUIRE(state["loaded"] == true);
+  REQUIRE(state["error"] == "");
+}
+
+TEST_CASE("stopping the endpoint on the main thread does not deadlock with a UI frame being captured",
+          "[instrument][au][http][ui][threads]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  EndpointWithEditor endpoint;
+  DeadlockWatchdog watchdog("the endpoint waits for its threads, one of which waits for the main thread");
+
+  // The main queue is not served here, so the capture is still waiting for it
+  // when the endpoint is stopped.
+  BackgroundRequest frame(endpoint.port, "GET /ui/frame", "");
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  REQUIRE(frame.status() == 0);
+
+  endpoint.server->configure(Data(json{{"bypass", true}}));
+  REQUIRE(endpoint.server->getState()["status"] == "offline");
+
+  // And the endpoint comes back.
+  endpoint.server->configure(Data(json{{"bypass", false}}));
+  REQUIRE(endpoint.server->getState()["status"] == "online");
+  endpoint.server->configure(Data(json{{"bypass", true}}));
 }
 
 #endif // HKP_AU_PLUGINS_ENABLED
