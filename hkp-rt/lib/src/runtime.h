@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include <types/types.h>
@@ -9,7 +10,6 @@
 
 #include "./uuid.h"
 #include "./process_context.h"
-#include "./process_depth.h"
 #include "./runtime_host.h"
 #include "./service_list.h"
 
@@ -175,18 +175,24 @@ private:
   std::shared_ptr<Service> findServiceById(const std::string& instanceId) const;
   // Calls the services from `first` on. `services` is the list the run on this
   // thread goes through and `run` the run, both held by the caller.
-  Data runServices(const ServiceList::Services& services,
-                   ServiceList::Services::const_iterator first, Data data,
-                   const ProcessContext& run,
-                   std::function<void(Data)> callback = nullptr);
+  struct RunResult
+  {
+    Data data;
+    bool stopped; // a service stopped it, handed it to a worker, or it ran out of time
+  };
+  RunResult runServices(const ServiceList::Services& services,
+                        ServiceList::Services::const_iterator first, Data data,
+                        const ProcessContext& run);
   void reclaimLater();
 
   std::string replaceHostWithExternalAddress(std::string url) const;
   std::string getRuntimeUrl() const;
   void sendServiceLifecycleNotification(const Service& service, const std::string& state, const Data& data);
 
-  void onProcessBegin();
-  const Data& onProcessEnd(const Data& result, const ProcessContext* context = nullptr, std::function<void(Data)> callback = nullptr);
+  // Sends what a run came to, once, when its outermost call ends. `awaited` is
+  // the request it answers, if any; `callback` waits for the listener's answer.
+  void passOn(const Data& result, const std::string& awaited,
+              std::function<void(Data)> callback = nullptr);
   // The run work begun by nobody is done in; see m_boardRun.
   std::shared_ptr<const ProcessContext> autonomousRun() const;
 
@@ -208,7 +214,6 @@ private:
   AssetStore m_assets;
   SlotStore m_slots;
   std::vector<RuntimeInput> m_inputs;
-  ProcessDepth m_processDepth;
   // The run of what this runtime does by itself: a source emitting, a service
   // reporting outside a call. One for the runtime's lifetime rather than one
   // per emission, because the emissions are the hot path — an audio source
@@ -231,6 +236,7 @@ private:
     std::string requestId;
     std::function<void(Data)> callback;
   };
+  std::mutex m_pendingMutex; // runs end, and answers arrive, on several threads
   std::array<PendingResolve, 8> m_pendingResolve;
 };
 

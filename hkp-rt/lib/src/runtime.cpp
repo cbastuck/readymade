@@ -38,6 +38,12 @@ namespace
 // call but not in the pipeline. A service that calls the ones after it — a
 // cache on a miss — continues in the list it was called from, so an edit
 // meanwhile cannot take its place away.
+//
+// It is also what tells the outermost call of a run from the ones a service
+// makes before it returns, and only the outermost has a result to pass on: one
+// inside it would announce an intermediate value as the runtime's answer.
+// Counted on the runtime instead, a run ending while another thread is in one
+// of its own would be taken for part of that.
 struct ContextFrame
 {
   const Runtime* runtime;
@@ -110,6 +116,8 @@ public:
     m_context.emplace(runtime, context, m_services);
   }
   const ServiceList::Services& services() const { return *m_services; }
+  // Whether this thread was in no run of the runtime yet.
+  bool outermost() const { return m_reader.has_value(); }
 
 private:
   std::optional<ServiceList::Reader> m_reader;
@@ -510,13 +518,15 @@ Data Runtime::process(Data data, const ProcessContext& context)
   RunScope scope(this, m_services, &context);
   const auto& services = scope.services();
 
-  // Every onProcessBegin is paired with an onProcessEnd, empty runtime included:
-  // the depth they count decides when a result leaves this runtime, and one
-  // left unbalanced keeps every later result from leaving. With no services the
-  // input is the result, passed on unchanged.
-  onProcessBegin();
-  auto result = services.empty() ? data : runServices(services, services.cbegin(), data, context);
-  return onProcessEnd(result, &context);
+  // With no services the input is the result, passed on unchanged.
+  auto result = services.empty()
+    ? std::move(data)
+    : runServices(services, services.cbegin(), std::move(data), context).data;
+  if (scope.outermost())
+  {
+    passOn(result, context.requestId);
+  }
+  return result;
 }
 
 Data Runtime::processAt(const std::string& instanceId, Data data)
@@ -537,9 +547,12 @@ Data Runtime::processAt(const std::string& instanceId, Data data,
     const auto it = findIn(services, instanceId);
     if (it != services.cend())
     {
-      onProcessBegin();
-      auto result = runServices(services, it, data, context);
-      return onProcessEnd(result, &context);
+      auto result = runServices(services, it, std::move(data), context).data;
+      if (scope.outermost())
+      {
+        passOn(result, context.requestId);
+      }
+      return result;
     }
   }
 
@@ -665,7 +678,7 @@ Data Runtime::processFrom(const Service &service, Data data, bool advanceBefore,
     if (it != services.cend())
     {
       return runServices(services, advanceBefore ? std::next(it) : it, std::move(data),
-                         *frame->context, std::move(callback));
+                         *frame->context).data;
     }
   }
 
@@ -681,20 +694,25 @@ Data Runtime::processFrom(const Service &service, Data data, bool advanceBefore,
   {
     return Null();
   }
+  const bool outermost = !frame || !frame->services;
   ContextScope scope(this, run, &*services);
-  return runServices(*services, advanceBefore ? std::next(it) : it, std::move(data), *run,
-                     std::move(callback));
+  auto result = runServices(*services, advanceBefore ? std::next(it) : it, std::move(data), *run);
+  if (outermost)
+  {
+    // A run that stopped on the way has no answer for whoever waits for one.
+    passOn(result.data, "", result.stopped ? nullptr : std::move(callback));
+  }
+  return std::move(result.data);
 }
 
-Data Runtime::runServices(const ServiceList::Services& services,
-                          ServiceList::Services::const_iterator first, Data data,
-                          const ProcessContext& run, std::function<void(Data)> callback)
+Runtime::RunResult Runtime::runServices(const ServiceList::Services& services,
+                                        ServiceList::Services::const_iterator first, Data data,
+                                        const ProcessContext& run)
 {
-  onProcessBegin();
   for (auto next = first; next != services.cend(); ++next)
   {
     if (run.expired())
-      return onProcessEnd(Null());
+      return {Null(), true};
     sendServiceLifecycleNotification(**next, "call-process", data);
     // The flow itself, at debug: which service the runtime called, and below,
     // what it returned and how long it took.
@@ -716,7 +734,7 @@ Data Runtime::runServices(const ServiceList::Services& services,
       // later; emit() sends this service's "call-process-finished" then. Withhold
       // it here and stop the synchronous push (the deferred result re-enters via
       // emit → nextAsync, driving the services that follow).
-      return onProcessEnd(Null());
+      return {Null(), true};
     }
     sendServiceLifecycleNotification(**next, "call-process-finished", data);
     // Built only when it will be kept: this is inside the loop every pass
@@ -742,14 +760,14 @@ Data Runtime::runServices(const ServiceList::Services& services,
       // Where the run ended, named. Above debug because it is the outcome of
       // the run rather than a step in it.
       log(**next, LogLevel::Info, "pipeline.stopped");
-      return onProcessEnd(data);
+      return {std::move(data), true};
     }
     if (isEarlyReturn(data))
     {
-      return onProcessEnd(getControlFlowData(data), nullptr, callback);
+      return {getControlFlowData(data), false};
     }
   }
-  return onProcessEnd(data, nullptr, callback);
+  return {std::move(data), false};
 }
 
 void Runtime::sendServiceLifecycleNotification(const Service& service, const std::string& state, const Data& data)
@@ -940,51 +958,35 @@ std::string Runtime::getRuntimeUrl() const
   return m_app->getServer()->externalIP() + ":" + std::to_string(m_app->getServer()->port()) + "/runtimes/" + m_runtimeId;
 }
 
-void Runtime::onProcessBegin()
+// Communicates a run's result to whoever is listening on this runtime — the
+// next runtime in the chain. Whether the runtime was created with a board name
+// does not matter: an unnamed board chains the same way, and with no listener
+// sendData delivers nothing.
+void Runtime::passOn(const Data& result, const std::string& awaited, std::function<void(Data)> callback)
 {
-  m_processDepth.increment();
-}
-
-const Data& Runtime::onProcessEnd(const Data& data, const ProcessContext* context, std::function<void(Data)> callback)
-{
-  static const std::string noRequest;
-  const std::string& awaited = context ? context->requestId : noRequest;
-  if (m_processDepth.decrement() == 0)
-  {  
-    // If we are the last initiator, communicate the result to whoever is
-    // listening on this runtime — the next runtime in the chain. Whether the
-    // runtime was created with a board name does not matter: an unnamed board
-    // chains the same way, and with no listener sendData delivers nothing.
-    std::string requestId = "RUNTIME";
-    auto purpose = MessagePurpose::RESULT;
-    if (callback)
+  std::string requestId = "RUNTIME";
+  auto purpose = MessagePurpose::RESULT;
+  if (callback)
+  {
+    requestId = generateUUID();
+    purpose = MessagePurpose::RESULT_AWAITING_RESPONSE;
+    std::cout << "Await pending resolve for request: " << requestId << std::endl;
+    if (!storePendingCallback(requestId, callback))
     {
-      requestId = generateUUID();
+      std::cerr << "Runtime::passOn: No empty slot available in m_pendingResolve" << std::endl;
     }
-    else if (!awaited.empty())
-    {
-      requestId = awaited;
-    }
-    if (callback)
-    {
-      purpose = MessagePurpose::RESULT_AWAITING_RESPONSE;
-      std::cout << "Await pending resolve for request: " << requestId << std::endl;
-      if (!storePendingCallback(requestId, callback))
-      {
-        std::cerr << "Runtime::onProcessEnd: No empty slot available in m_pendingResolve" << std::endl;
-      }
-    }
-    else if (!awaited.empty())
-    {
-      purpose = MessagePurpose::RESULT_WITH_REQUEST_ID;
-    }
-    sendData(data, purpose, requestId, callback);
   }
-  return data;
+  else if (!awaited.empty())
+  {
+    requestId = awaited;
+    purpose = MessagePurpose::RESULT_WITH_REQUEST_ID;
+  }
+  sendData(result, purpose, requestId, callback);
 }
 
 bool Runtime::storePendingCallback(const std::string& requestId, std::function<void(Data)> callback)
 {
+  std::lock_guard<std::mutex> lock(m_pendingMutex);
   for (auto& slot : m_pendingResolve)
   {
     if (slot.callback == nullptr)
@@ -999,6 +1001,7 @@ bool Runtime::storePendingCallback(const std::string& requestId, std::function<v
 
 std::function<void(Data)> Runtime::findAndRemovePendingCallback(const std::string& requestId)
 {
+  std::lock_guard<std::mutex> lock(m_pendingMutex);
   for (auto& slot : m_pendingResolve)
   {
     if (slot.callback != nullptr && slot.requestId == requestId)

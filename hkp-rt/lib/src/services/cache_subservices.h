@@ -3,7 +3,6 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
-#include <map>
 #include <regex>
 #include <vector>
 
@@ -13,6 +12,7 @@
 #include <types/data.h>
 
 #include "./cache_settings.h"
+#include "./cache_store.h"
 #include "./sha256_openssl.h"
 #include "../common/inja.h"
 #include "../published.h"
@@ -184,7 +184,7 @@ public:
       }
     }
 
-    const auto persistFolder = persistRoot(*settings);
+    const auto persistFolder = m_store.folder(*settings);
     if (settings->persistMode == "filename" && persistFolder && !forcedUpdate)
     {
       const std::filesystem::path inPath(*key);
@@ -217,41 +217,7 @@ public:
       auto missValue = processOnMiss(data);
       if (!isNull(missValue))
       {
-        if (auto mixed = getMixedDataFromData(missValue))
-        {
-          if (!mixed->binary.empty())
-          {
-            auto file = files::output(*candidate, std::ios::binary);
-            if (file)
-            {
-              file.write(reinterpret_cast<const char*>(mixed->binary.data()), mixed->binary.size());
-            }
-          }
-        }
-        else if (auto bin = getBinaryFromData(missValue))
-        {
-          auto file = files::output(*candidate, std::ios::binary);
-          if (file)
-          {
-            file.write(reinterpret_cast<const char*>(bin->data()), bin->size());
-          }
-        }
-        else if (auto str = getStringFromData(missValue))
-        {
-          auto file = files::output(*candidate, std::ios::trunc);
-          if (file)
-          {
-            file << *str;
-          }
-        }
-        else if (auto jResult = getJSONFromData(missValue))
-        {
-          auto file = files::output(*candidate, std::ios::trunc);
-          if (file)
-          {
-            file << jResult->dump();
-          }
-        }
+        CacheStore::writeContent(*candidate, missValue);
       }
       if (!isNull(missValue) && files::exists(*candidate))
       {
@@ -262,10 +228,9 @@ public:
 
     if (!forcedUpdate && !noCache)
     {
-      auto pos = m_cache.find(*key);
-      if (pos != m_cache.end())
+      if (const auto held = m_store.find(*key))
       {
-        return makeEarlyReturn(pos->second);
+        return makeEarlyReturn(*held);
       }
     }
 
@@ -284,7 +249,7 @@ public:
           {
             std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
             auto value = Data(json::parse(content));
-            m_cache[*key] = value;
+            m_store.keep(*key, value);
             return makeEarlyReturn(value);
           }
         }
@@ -299,44 +264,19 @@ public:
 
     if (!noCache)
     {
-      m_cache[*key] = value;
+      m_store.keep(*key, value);
 
       std::string problem;
       const auto path = persistFolder ? files::resolveIn(*persistFolder, sha256(*key), problem) : std::nullopt;
       if (path)
       {
-        auto file = files::output(*path, std::ios::trunc);
-        if (file)
-        {
-          file << stringify(value);
-        }
+        files::replace(*path, stringify(value));
       }
     }
 
     return makeEarlyReturn(value);
   }
 
-
-private:
-  // persistRoot, inside a folder this server gives boards; nothing when it is
-  // unset or outside them, and the cache then keeps to memory. Resolved on
-  // every input, since the folders may change while it runs; a refusal is
-  // logged once, not once per input.
-  std::optional<files::Path> persistRoot(const CacheSettings& settings) const
-  {
-    if (settings.persistRoot.empty())
-    {
-      return std::nullopt;
-    }
-    std::string problem;
-    auto folder = files::resolve(settings.persistRoot, problem);
-    if (!folder && problem != m_persistProblem)
-    {
-      std::cerr << "Cache service: " << problem << std::endl;
-    }
-    m_persistProblem = problem;
-    return folder;
-  }
 
 protected:
   bool supportsSubservices() const override { return true; }
@@ -385,8 +325,7 @@ private:
   }
 
   Published<CacheSettings> m_settings{*this, std::make_shared<CacheSettings>()};
-  mutable std::string m_persistProblem; // the refusal last logged
-  std::map<std::string, Data> m_cache;
+  CacheStore m_store;
 
   Published<SubRuntime> m_subservices{*this};
   std::vector<json> m_subserviceConfig;

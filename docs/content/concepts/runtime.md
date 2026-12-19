@@ -497,7 +497,8 @@ added, moved or removed meanwhile changes the next pass, not the one in progress
 service, which keeps it in a `Published` (`hkp-rt/lib/src/published.h`), and for
 the settings a service is configured with, kept the same way where a run reads
 them: a pass is made with those from before an edit or those from after it, never
-with some of each.
+with some of each. Every pass hands its own result to the next runtime when it
+ends, whatever the passes beside it are doing.
 
 ### Control flow
 

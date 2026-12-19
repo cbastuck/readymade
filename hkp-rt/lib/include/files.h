@@ -1,10 +1,14 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -44,7 +48,7 @@ namespace hkp
  * nothing but what boards may have.
  *
  * Services open what `resolve` and `resolveIn` return, through `input`,
- * `output` and `list`; `tests/files_sources.test.cpp` fails on a file opened
+ * `output`, `replace` and `list`; `tests/files_sources.test.cpp` fails on a file opened
  * anywhere else. hkp-rt has one tenant, so everyone a hosted server admits
  * shares its folders. Paths the operator names — a runtime config, plugins,
  * the coordinator tickets — are not a board's and are not judged here.
@@ -203,6 +207,42 @@ inline std::ofstream output(const Path& path, std::ios::openmode mode = std::ios
   std::error_code ec;
   std::filesystem::create_directories(path.path().parent_path(), ec);
   return std::ofstream(path.path(), std::ios::out | mode);
+}
+
+/**
+ * Makes `content` the whole of the file `path`. Whoever reads it meanwhile gets
+ * what was there before or all of this, never a part: it is written beside the
+ * file and then put in its place. False when that fails, with the file as it
+ * was.
+ */
+inline bool replace(const Path& path, std::string_view content)
+{
+  static std::atomic<uint64_t> written{std::random_device{}()};
+  auto beside = path.path();
+  beside += ".part-" + std::to_string(std::random_device{}()) + "-" + std::to_string(++written);
+
+  std::error_code ec;
+  std::filesystem::create_directories(path.path().parent_path(), ec);
+  {
+    std::ofstream file(beside, std::ios::binary | std::ios::trunc);
+    file.write(content.data(), static_cast<std::streamsize>(content.size()));
+    file.close();
+    if (!file)
+    {
+      ec = std::make_error_code(std::errc::io_error);
+    }
+  }
+  if (!ec)
+  {
+    std::filesystem::rename(beside, path.path(), ec);
+  }
+  if (ec)
+  {
+    std::error_code ignored;
+    std::filesystem::remove(beside, ignored);
+    return false;
+  }
+  return true;
 }
 
 /** The names in the folder `path`; empty when it is not one. */

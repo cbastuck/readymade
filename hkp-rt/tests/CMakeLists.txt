@@ -50,6 +50,7 @@ add_executable(hkp-rt-service-tests
   service_cache.test.cpp
   runtime_lifecycle.test.cpp
   runtime_edit.test.cpp
+  runtime_concurrent_runs.test.cpp
   runtime_log.test.cpp
   service_stopper.test.cpp
   service_timer.test.cpp
