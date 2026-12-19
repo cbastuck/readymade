@@ -1,5 +1,7 @@
 #include "./speech_to_text.h"
 
+#include "main_thread.h"
+
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -276,9 +278,9 @@ SpeechToText::~SpeechToText()
 {
   // Backstop: the host calls shutdown() first (while it is still alive), so this
   // is normally a no-op. Still join here for a service destroyed on its own.
-  if (m_impl && m_impl->worker.joinable())
+  if (m_impl)
   {
-    m_impl->worker.join();
+    main_thread::join(m_impl->worker);
   }
 }
 
@@ -286,9 +288,9 @@ void SpeechToText::shutdown()
 {
   // Join any in-flight transcription so its emit() runs while the host is still
   // alive. Idempotent — the destructor's join then finds nothing to do.
-  if (m_impl && m_impl->worker.joinable())
+  if (m_impl)
   {
-    m_impl->worker.join();
+    main_thread::join(m_impl->worker);
   }
 }
 
@@ -559,10 +561,7 @@ Data SpeechToText::process(Data data)
 
   // Reap a previous finished-but-unjoined worker before launching the next; the
   // generating CAS above guarantees single ownership of the thread handle here.
-  if (m_impl->worker.joinable())
-  {
-    m_impl->worker.join();
-  }
+  main_thread::join(m_impl->worker);
   // Capture this invocation before the worker can finish. The resulting token
   // is one-shot: its first emit() is the answer to this call.
   Data deferred = deferCompletion();

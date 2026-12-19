@@ -10,6 +10,7 @@
 
 #include <types/types.h>
 #include <service.h>
+#include <main_thread.h>
 #include <types/data.h>
 
 #include <boost/asio.hpp>
@@ -173,10 +174,7 @@ private:
   {
     timer_.cancel();
     io_context_.stop();
-    if (io_service_thread_.joinable())
-    {
-      io_service_thread_.join();
-    }
+    main_thread::join(io_service_thread_);
   }
 
   // Full stop: resets counter to 0 and broadcasts running=false.
@@ -234,10 +232,7 @@ private:
   void stopShots()
   {
     shot_context_.stop();
-    if (shot_thread_.joinable())
-    {
-      shot_thread_.join();
-    }
+    main_thread::join(shot_thread_);
   }
 
   // ── Tick logic (runs on io_service_thread_ or shot_thread_) ──────────────
@@ -258,10 +253,10 @@ private:
     sendNotification(json{{"counter", triggerCount}});
 
     // Signal the process indicators in ServiceFrame (same pattern as http-server service).
-    // call-process-finished is sent immediately after posting the async work because
-    // the timer is the initiator — it doesn't receive a result back.
+    // call-process-finished follows when the services after this one have run:
+    // the timer is the initiator and doesn't receive a result back.
     sendNotification(json{{"__internal", {{"state", "call-process"}, {"data", triggerData}}}});
-    nextAsync(triggerData); // thread-safe: posts to App io_context
+    nextAsync(triggerData); // runs them here, on this thread
     sendNotification(json{{"__internal", {{"state", "call-process-finished"}, {"data", triggerData}}}});
 
     if (m_periodic)

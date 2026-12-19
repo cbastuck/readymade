@@ -1,5 +1,7 @@
 #include "./front_door.h"
 
+#include "main_thread.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -458,10 +460,7 @@ void FrontDoor::stop()
   }
   m_work.reset();
   m_ioc.stop();
-  if (m_thread.joinable())
-  {
-    m_thread.join();
-  }
+  main_thread::join(m_thread);
   m_acceptor.reset();
 }
 

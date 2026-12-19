@@ -34,6 +34,9 @@ public:
   HttpServer(const std::string& instanceId);
   ~HttpServer();
 
+  // The threads answering requests run the services after this one.
+  void shutdown() override;
+
   json configure(Data data) override;
   std::string getServiceId() const override;
   json getState() const override;

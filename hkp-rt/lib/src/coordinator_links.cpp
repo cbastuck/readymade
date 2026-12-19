@@ -25,6 +25,7 @@
 
 #include <app.h>
 #include <log_entry.h>
+#include <main_thread.h>
 
 #include "./binary_frame.h"
 #include "./process_context.h"
@@ -926,6 +927,7 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
     });
     // Bounded, so that a loop which has already stopped cannot hold a caller
     // forever; what was posted simply never runs.
+    main_thread::Blocked blocked;
     finished.wait_for(std::chrono::seconds(5));
   }
 };
@@ -1015,9 +1017,12 @@ std::string CoordinatorLinks::introduce(const LinkRecord& record,
   });
 
   std::string reason = "the coordinator did not answer";
-  if (reported.wait_for(self->options.introduceTimeout) == std::future_status::ready)
   {
-    reason = reported.get();
+    main_thread::Blocked blocked;
+    if (reported.wait_for(self->options.introduceTimeout) == std::future_status::ready)
+    {
+      reason = reported.get();
+    }
   }
 
   if (!reason.empty())
@@ -1133,10 +1138,7 @@ void CoordinatorLinks::stop()
   }
   self->workGuard.reset();
   self->work.stop();
-  if (self->worker.joinable())
-  {
-    self->worker.join();
-  }
+  main_thread::join(self->worker);
 }
 
 }

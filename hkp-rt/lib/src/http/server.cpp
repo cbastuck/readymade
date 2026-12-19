@@ -11,6 +11,7 @@
 
 #include <app.h>
 #include <auth.h>
+#include <main_thread.h>
 #include <types/validation.h>
 
 #include "common/websocket_protocol.h"
@@ -669,7 +670,7 @@ void Server::start(const std::string& externalIP, unsigned int port, const std::
     impl->publicPort = bound;
   });
   m_impl->crow.bindaddr("127.0.0.1").port(0).run();
-  opener.join();
+  main_thread::join(opener);
   m_impl->frontDoor->stop();
   if (failed)
   {

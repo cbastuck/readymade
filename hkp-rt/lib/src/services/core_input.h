@@ -54,6 +54,12 @@ public:
     stop();
   }
 
+  // The device's thread runs the services after this one.
+  void shutdown() override
+  {
+    stop();
+  }
+
   json configure(Data data) override
   {
     auto buf = getJSONFromData(data);

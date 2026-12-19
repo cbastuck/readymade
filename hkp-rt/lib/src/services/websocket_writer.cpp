@@ -17,6 +17,7 @@
 
 #include <secrets.h>
 #include "egress.h"
+#include "main_thread.h"
 #include <yas/buffers.hpp>
 
 #include "../mount.h"
@@ -542,10 +543,7 @@ void WebsocketWriter::stop(bool notify)
   }
   m_link->stop();
   m_work.reset();
-  if (m_thread.joinable())
-  {
-    m_thread.join();
-  }
+  main_thread::join(m_thread);
   m_link.reset();
   if (notify)
   {

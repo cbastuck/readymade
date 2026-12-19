@@ -56,6 +56,7 @@ add_executable(hkp-rt-service-tests
   service_http_client_mount.test.cpp
   service_sub_service.test.cpp
   service_scopes.test.cpp
+  service_shutdown.test.cpp
   service_tracks.test.cpp
   service_iterator.test.cpp
   service_gather.test.cpp
@@ -67,6 +68,7 @@ add_executable(hkp-rt-service-tests
   message.test.cpp
   service_audio_encode.test.cpp
   service_instrument.test.cpp
+  service_peer_server.test.cpp
   service_websocket_writer.test.cpp
   runtime_no_input.test.cpp
   service_asset.test.cpp
@@ -94,9 +96,10 @@ add_executable(hkp-rt-auth-tests
   egress_sources.test.cpp
   files.test.cpp
   files_sources.test.cpp
+  join_sources.test.cpp
 )
 target_link_libraries(hkp-rt-auth-tests PRIVATE hkp-rt-lib hkp-rt-deps Catch2::Catch2WithMain)
-# The source scans in egress_sources.test.cpp and files_sources.test.cpp read the library's own files.
+# The source scans in egress_sources.test.cpp, files_sources.test.cpp and join_sources.test.cpp read the library's own files.
 target_compile_definitions(hkp-rt-auth-tests PRIVATE HKP_RT_LIB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../lib")
 target_compile_features(hkp-rt-auth-tests PRIVATE cxx_std_20)
 hkp_ad_hoc_sign_target(hkp-rt-auth-tests)

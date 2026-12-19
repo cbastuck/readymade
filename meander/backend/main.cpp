@@ -11,6 +11,7 @@
 // hkp-rt
 #include "app.h"
 #include "files.h"
+#include "main_thread.h"
 #include "server.h"
 #include "types/data.h"
 #include "./schemeHandler.h"
@@ -681,10 +682,10 @@ int real_main(int argc, char *argv[])
 #endif
 
   frontendServer->stop();
-  frontendThread->join();
+  hkp::main_thread::join(*frontendThread);
 
   server->stop();
-  t->join();
+  hkp::main_thread::join(*t);
 
   return 0;
 }

@@ -5,6 +5,7 @@
 #include <boost/asio.hpp>
 #include <types/types.h>
 #include <service.h>
+#include <main_thread.h>
 #include <common/websocket_config.h>
 #include <common/websocket_client_session.h>
 
@@ -38,6 +39,12 @@ public:
     stop();
   }
 
+  // The thread of the connection runs the services after this one.
+  void shutdown() override
+  {
+    stop();
+  }
+
   void start()
   {
     if (m_session)
@@ -57,11 +64,13 @@ public:
 
   void stop()
   {
-    if (m_session)
+    // Not a second time: the session stays until the next start, and a
+    // connection is closed once.
+    if (m_t.joinable())
     {
       m_session->close();
       m_ioc.stop();
-      m_t.join();
+      main_thread::join(m_t);
     }
   }
 

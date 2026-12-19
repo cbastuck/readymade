@@ -43,9 +43,14 @@ public:
 
   ~PeerServerService()
   {
-    m_mount.release();
-    m_listener.reset();
-    m_registry.reset();
+    stop();
+  }
+
+  // The listener's thread drives the pipeline with the events it emits, so it
+  // ends while the host is still whole.
+  void shutdown() override
+  {
+    stop();
   }
 
   json configure(Data data) override
@@ -147,6 +152,14 @@ private:
   void stop()
   {
     m_mount.release();
+    if (m_listener)
+    {
+      m_listener->stop();
+      // Dropping the listener drops the sessions still open, and each takes its
+      // peer off the registry. Nobody left, so nothing is said about it. The
+      // thread that reads the callback has ended.
+      m_registry->setEventCallback(nullptr);
+    }
     m_listener.reset();
     m_registry.reset();
   }

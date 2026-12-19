@@ -27,16 +27,9 @@ constexpr std::size_t kHttpWorkerThreads = 4;
 
 void HttpServerImpl::joinThreads()
 {
-  // A request being answered may be waiting for the main thread, which is where
-  // an app stops a service. It is let go rather than waited for, since it would
-  // be waiting for this.
-  main_thread::Blocked blocked;
   for (auto& t : m_threads)
   {
-    if (t.joinable())
-    {
-      t.join();
-    }
+    main_thread::join(t);
   }
   m_threads.clear();
 }

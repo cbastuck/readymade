@@ -4,6 +4,8 @@
 #include <functional>
 #include <thread>
 
+#include "main_thread.h"
+
 #if defined(__APPLE__)
 #include <dispatch/dispatch.h>
 #else
@@ -43,10 +45,7 @@ public:
   {
     m_stopping.store(true, std::memory_order_release);
     wake();
-    if (m_thread.joinable())
-    {
-      m_thread.join();
-    }
+    main_thread::join(m_thread);
 #if defined(__APPLE__)
     dispatch_release(m_semaphore);
 #endif

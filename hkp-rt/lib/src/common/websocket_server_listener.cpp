@@ -1,5 +1,7 @@
 #include "./websocket_server_listener.h"
 
+#include "main_thread.h"
+
 #include "./websocket_server.h"
 #include "./websocket_server_session.h"
 
@@ -58,7 +60,7 @@ WebsocketServerListener::~WebsocketServerListener()
 {
   m_acceptor.close();
   m_ioc.stop();
-  m_t.join();
+  main_thread::join(m_t);
 }
 
 unsigned short WebsocketServerListener::getBoundPort() const

@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <iostream>
+#include <utility>
+#include <vector>
 
 namespace hkp {
 
@@ -18,13 +20,27 @@ SubRuntime::SubRuntime(RuntimeHost& parent, const Service* ownerInParent,
   m_scheduledProcesses.fill(nullptr);
 }
 
-SubRuntime::~SubRuntime() = default;
+SubRuntime::~SubRuntime()
+{
+  shutdown();
+}
+
+void SubRuntime::shutdown()
+{
+  for (const auto& svc : m_services)
+  {
+    svc->shutdown();
+  }
+}
 
 void SubRuntime::populate(const json& servicesConfig)
 {
   if (!servicesConfig.is_array())
     return;
 
+  // Every service is in its place before the first is configured, as in
+  // Runtime::load: one that starts while being configured may emit at once.
+  std::vector<std::pair<std::shared_ptr<Service>, json>> configured;
   for (const auto& svcConfig : servicesConfig)
   {
     if (!svcConfig.contains("serviceId"))
@@ -46,10 +62,14 @@ void SubRuntime::populate(const json& servicesConfig)
 
     if (svcConfig.contains("state"))
     {
-      svc->configure(svcConfig["state"]);
+      configured.emplace_back(svc, svcConfig["state"]);
     }
-
     m_services.push_back(std::move(svc));
+  }
+
+  for (const auto& [svc, state] : configured)
+  {
+    svc->configure(state);
   }
 }
 

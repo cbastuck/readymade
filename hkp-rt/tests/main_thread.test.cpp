@@ -2,7 +2,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <thread>
+
+#include <app.h>
 
 #include "deadlock_watchdog.h"
 #include "main_thread.h"
@@ -61,11 +64,11 @@ TEST_CASE("a thread waiting for the main thread is let go when that waits for it
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-  {
-    main_thread::Blocked blocked;
-    worker.join();
-  }
+  main_thread::join(worker);
   REQUIRE_FALSE(answer);
+
+  // Nothing is left to wait for, here as for a thread never started.
+  main_thread::join(worker);
 }
 
 TEST_CASE("a thread asking while the main thread is blocked is turned away", "[main-thread]")
@@ -76,6 +79,25 @@ TEST_CASE("a thread asking while the main thread is blocked is turned away", "[m
   main_thread::Blocked blocked;
   std::thread worker([&]() { answer = main_thread::run([]() {}); });
   worker.join();
+  REQUIRE_FALSE(answer);
+}
+
+TEST_CASE("an app goes away while its event loop needs the main thread", "[main-thread]")
+{
+  DeadlockWatchdog watchdog("the app waits for its event loop, which waits for the main thread");
+
+  auto app = std::make_unique<App>();
+  std::atomic<bool> waiting{false};
+  std::atomic<bool> answer{true};
+  app->postCallback([&]() {
+    waiting = true;
+    answer = main_thread::run([]() {});
+  });
+  while (!waiting)
+  {
+    std::this_thread::yield();
+  }
+  app.reset();
   REQUIRE_FALSE(answer);
 }
 

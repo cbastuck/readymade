@@ -39,6 +39,11 @@ HttpServer::HttpServer(const std::string& instanceId)
 
 HttpServer::~HttpServer()
 {
+  HttpServer::shutdown();
+}
+
+void HttpServer::shutdown()
+{
   m_mount.release();
   m_impl->stop();
 }

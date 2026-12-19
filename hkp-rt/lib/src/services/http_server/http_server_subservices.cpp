@@ -169,10 +169,16 @@ HttpServerSubservices::HttpServerSubservices(const std::string& instanceId)
 
 HttpServerSubservices::~HttpServerSubservices()
 {
+  HttpServerSubservices::shutdown();
+}
+
+void HttpServerSubservices::shutdown()
+{
   m_broadcast.onListenersChanged(nullptr);
   m_mount.release();
   m_impl->stop();
   m_broadcast.closeAll();
+  Service::shutdown();
 }
 
 MountHandle HttpServerSubservices::claimMount(const std::string& name)

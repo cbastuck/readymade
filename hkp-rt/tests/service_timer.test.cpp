@@ -11,6 +11,9 @@
 #include <service.h>
 #include <types/data.h>
 
+#include "deadlock_watchdog.h"
+#include "main_thread_caller.h"
+
 using namespace hkp;
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -117,4 +120,44 @@ TEST_CASE("a one-shot still waiting when the app goes never fires",
 
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   REQUIRE(g_ticks == 0);
+}
+
+// Catch2 runs a test on the main thread, where an app configures its services.
+
+TEST_CASE("stopping a timer does not deadlock with a tick that needs the main thread",
+          "[services][timer][main-thread]") {
+  DeadlockWatchdog watchdog("the timer waits for its thread, which waits for the main thread");
+  MainThreadCaller::calls() = 0;
+  auto app = std::make_shared<App>();
+  app->registerService<MainThreadCaller>();
+  app->createRuntime(json{
+    {"id", "rt-1"}, {"name", "Runtime"},
+    {"services", json::array({
+      json{{"serviceId", "timer"}, {"uuid", "clock"},
+           {"state", {{"periodic", true}, {"periodicValue", 20}, {"periodicUnit", "ms"}}}},
+      json{{"serviceId", MainThreadCaller::serviceId()}, {"uuid", "caller"}},
+    })},
+  });
+  app->configureService("rt-1", "clock", json{{"restart", true}});
+  REQUIRE(waitUntil([] { return MainThreadCaller::calls() > 0; }));
+
+  app->configureService("rt-1", "clock", json{{"stop", true}});
+  REQUIRE(app->getServiceState("rt-1", "clock")["running"] == false);
+}
+
+TEST_CASE("removing a runtime does not deadlock with a one-shot that needs the main thread",
+          "[services][timer][main-thread]") {
+  DeadlockWatchdog watchdog("the timer waits for its thread, which waits for the main thread");
+  auto app = appWithOneShot(10);
+  app->registerService<MainThreadCaller>();
+  ServiceConfiguration caller;
+  caller.serviceId = MainThreadCaller::serviceId();
+  caller.instanceId = "caller";
+  app->appendService("rt-1", caller);
+  MainThreadCaller::calls() = 0;
+
+  // The call itself runs through on this thread; the second is the one-shot's.
+  app->processRuntime("rt-1", Data(json{{"go", true}}));
+  REQUIRE(waitUntil([] { return MainThreadCaller::calls() == 2; }));
+  REQUIRE(app->removeRuntime("rt-1"));
 }

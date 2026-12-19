@@ -151,6 +151,15 @@ Blocked::~Blocked() = default;
 
 #endif
 
+void join(std::thread& thread)
+{
+  if (thread.joinable())
+  {
+    Blocked blocked;
+    thread.join();
+  }
+}
+
 // On macOS it is in main_thread_mac.mm.
 #if !defined(__APPLE__) || !TARGET_OS_OSX
 void serve(std::function<void()> body)

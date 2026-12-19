@@ -144,6 +144,10 @@ public:
   explicit HttpServerSubservices(const std::string& instanceId);
   ~HttpServerSubservices();
 
+  // The threads answering requests run the services nested here, and those
+  // after this one.
+  void shutdown() override;
+
   json configure(Data data) override;
   std::string getServiceId() const override;
   json getState() const override;

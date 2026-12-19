@@ -3,6 +3,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include <types/types.h>
 #include <log_entry.h>
@@ -38,6 +39,8 @@ public:
   RuntimeHost* parentHost() const { return m_host; }
 
   Data next(Data data = Undefined(), bool immediately = true);
+  // Runs the services that follow on the calling thread, which may be one of the
+  // service's own, and gives the result to `callback`.
   void nextAsync(Data data = Undefined(), std::function<void(Data)> callback = nullptr);
   Data nextInRun(Data data, const ProcessContext& context,
                  std::function<void(Data)> callback = nullptr);
@@ -59,8 +62,8 @@ public:
 
   // ── Multi-emit support ───────────────────────────────────────────────────
   // Push a partial result through the rest of the outer pipeline without
-  // ending the current process() call.  Thread-safe — posts via the App's
-  // io_context, so it can also be called from a background thread.
+  // ending the current process() call.  The services that follow run on the
+  // calling thread, which may be a background one.
   // Equivalent to nextAsync() but communicates intent: this service produces
   // more than one output for a single input.  emit() also closes the process
   // lifecycle bracket for this service (sends "call-process-finished" with the
@@ -78,11 +81,16 @@ public:
   inline const std::string &getName() const { return m_instanceName; }
   virtual std::string getServiceId() const = 0;
 
-  // Called by the host (Runtime) before it tears itself down, while the host and
-  // its service list are still fully alive. A service that runs work on a
-  // background thread joins it here, so its final emit() drives the pipeline
-  // through a live host rather than half-destroyed state. Default: nothing.
-  virtual void shutdown() {}
+  // Called by the host (a Runtime or a SubRuntime) before this service goes —
+  // alone or with everything around it — while the service is still in the
+  // host's list. A service that drives the pipeline from a thread of its own
+  // ends that thread here, so its final emit() finds a live host rather than
+  // half-destroyed state. May be called more than once.
+  //
+  // By default the services nested in this one are shut down. A service that
+  // overrides this and holds a pipeline as well ends its own threads first and
+  // then calls Service::shutdown().
+  virtual void shutdown();
 
   // Inputs are a static property of a service, and are not supposed to change through lifetime.
   // Usually services don't provide additional inputs, examples that do are websocket_server_service.h,
@@ -175,6 +183,10 @@ private:
     DeferredCall& operator=(const DeferredCall&) { return *this; }
   };
   DeferredCall m_deferred;
+
+  // The pipelines made by createSubRuntime, for shutdown() to reach. Their
+  // owner is the service holding them, so one it has replaced is gone.
+  std::vector<std::weak_ptr<SubRuntime>> m_subRuntimes;
 
   // The run a deferred call is still open in, if one is.
   std::shared_ptr<const ProcessContext> deferredContext() const;

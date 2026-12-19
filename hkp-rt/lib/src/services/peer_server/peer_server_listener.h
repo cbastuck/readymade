@@ -26,6 +26,10 @@ public:
   explicit PeerServerListener(std::shared_ptr<PeerRegistry> registry);
   ~PeerServerListener();
 
+  // Stops serving and waits for its thread. The sessions still open go with the
+  // listener itself.
+  void stop();
+
   void adopt(MountedConnection connection);
 
   unsigned short getBoundPort() const;

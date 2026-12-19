@@ -3,6 +3,8 @@
 #include <future>
 #include <thread>
 
+#include "main_thread.h"
+
 #include "./registry.h"
 #include "./runtime.h"
 #include "./uuid.h"
@@ -42,7 +44,7 @@ void App::stopEventLoop()
 {
   m_io.stop();
   m_work_guard.reset(); // allow the io_context to stop
-  m_eventThread.join();
+  main_thread::join(m_eventThread);
   m_eventThread = std::thread(); // reset the thread
   std::cout << "App stopped event loop..." << std::endl;
 }
@@ -72,6 +74,7 @@ void App::setServer(Server* server)
   }
   std::promise<void> passed;
   boost::asio::post(m_io, [&passed]() { passed.set_value(); });
+  main_thread::Blocked blocked;
   passed.get_future().wait();
 }
 

@@ -710,7 +710,11 @@ bool Runtime::removeService(const std::string& instanceId)
   {
     return false;
   }
-  m_services.erase(it);
+  // Before it leaves the list: what it still emits on a thread of its own looks
+  // for its place there. Not by position afterwards, which that may have moved.
+  const auto removed = *it;
+  removed->shutdown();
+  m_services.remove(removed);
   return true;
 }
 

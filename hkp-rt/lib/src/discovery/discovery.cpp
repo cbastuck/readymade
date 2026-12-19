@@ -1,5 +1,7 @@
 #include "discovery.h"
 
+#include "main_thread.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -447,10 +449,7 @@ void DiscoveryManager::start(const Identity& self, bool advertise, int durationS
 void DiscoveryManager::stop()
 {
   m_stop.store(true);
-  if (m_thread.joinable())
-  {
-    m_thread.join();
-  }
+  main_thread::join(m_thread);
   m_active.store(false);
   m_endsAtMs.store(0);
 }

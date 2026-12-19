@@ -1,5 +1,6 @@
 #include "./text_generation.h"
 #include "egress.h"
+#include "main_thread.h"
 
 #include <algorithm>
 #include <atomic>
@@ -631,9 +632,9 @@ TextGeneration::~TextGeneration()
 {
   // Backstop: the host calls shutdown() first (while it is still alive), so this
   // is normally a no-op. Still join here for a service destroyed on its own.
-  if (m_impl && m_impl->worker.joinable())
+  if (m_impl)
   {
-    m_impl->worker.join();
+    main_thread::join(m_impl->worker);
   }
 }
 
@@ -641,9 +642,9 @@ void TextGeneration::shutdown()
 {
   // Join any in-flight generation so its emit() runs while the host is still
   // alive. Idempotent — the destructor's join then finds nothing to do.
-  if (m_impl && m_impl->worker.joinable())
+  if (m_impl)
   {
-    m_impl->worker.join();
+    main_thread::join(m_impl->worker);
   }
 }
 
@@ -1094,10 +1095,7 @@ Data TextGeneration::process(Data data)
   // A previous worker may have finished but not been joined yet; reap it before
   // launching the next. The generating CAS above guarantees single ownership of
   // the thread handle at this point.
-  if (m_impl->worker.joinable())
-  {
-    m_impl->worker.join();
-  }
+  main_thread::join(m_impl->worker);
   // Capture this invocation before the worker can finish. The resulting token
   // is one-shot: its first emit() is the answer to this call.
   Data deferred = deferCompletion();

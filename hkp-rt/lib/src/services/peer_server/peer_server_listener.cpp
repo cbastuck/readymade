@@ -1,5 +1,6 @@
 #include "peer_server_listener.h"
 
+#include "main_thread.h"
 #include "peer_server_session.h"
 
 #include <iostream>
@@ -77,14 +78,16 @@ void PeerServerListener::adopt(MountedConnection connection)
 
 PeerServerListener::~PeerServerListener()
 {
+  stop();
+}
+
+void PeerServerListener::stop()
+{
   m_work.reset();
   beast::error_code ignored;
   m_acceptor.close(ignored);
   m_ioc.stop();
-  if (m_thread.joinable())
-  {
-    m_thread.join();
-  }
+  main_thread::join(m_thread);
 }
 
 unsigned short PeerServerListener::getBoundPort() const

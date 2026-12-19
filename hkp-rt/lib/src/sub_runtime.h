@@ -51,6 +51,11 @@ public:
              ServiceFactory factory, PostFn post);
   ~SubRuntime();
 
+  // Shuts down every service here, while all of them are still in place. Done
+  // when the service owning this pipeline is, and when the pipeline itself goes
+  // — replaced by an edited one, say.
+  void shutdown();
+
   // Populate from a JSON array of service-config objects (same schema as a
   // Runtime service list).  Called internally by createSubRuntime().
   void populate(const json& servicesConfig);

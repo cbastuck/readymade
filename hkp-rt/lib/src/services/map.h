@@ -518,7 +518,7 @@ private:
 
     try
     {
-      nextAsync(result); // posts via the App io_context - safe from the HTTP thread
+      nextAsync(result); // runs the services that follow here, on the calling thread
     }
     catch (const std::exception& e)
     {

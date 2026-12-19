@@ -77,9 +77,20 @@ public:
     return state;
   }
 
+  // The thread of the server runs the services after this one.
+  void shutdown() override
+  {
+    stop();
+  }
+
   void stop() 
   {
-    m_websocket.reset();
+    if (m_websocket)
+    {
+      // Its thread first: a message being handled is answered through it.
+      m_websocket->stop();
+      m_websocket.reset();
+    }
   }
 
   Data process(Data data) override

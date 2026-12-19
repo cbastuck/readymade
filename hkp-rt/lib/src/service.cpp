@@ -217,7 +217,21 @@ std::shared_ptr<SubRuntime> Service::createSubRuntime(const json& servicesConfig
   {
     throw std::runtime_error("Service::createSubRuntime: host not set");
   }
-  return m_host->createSubRuntime(*this, servicesConfig);
+  auto created = m_host->createSubRuntime(*this, servicesConfig);
+  std::erase_if(m_subRuntimes, [](const auto& held) { return held.expired(); });
+  m_subRuntimes.push_back(created);
+  return created;
+}
+
+void Service::shutdown()
+{
+  for (const auto& held : m_subRuntimes)
+  {
+    if (const auto subRuntime = held.lock())
+    {
+      subRuntime->shutdown();
+    }
+  }
 }
 
 // ── Multi-emit support ────────────────────────────────────────────────────────
