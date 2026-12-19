@@ -1,8 +1,7 @@
 #pragma once
 
 #include <atomic>
-
-#include <list>
+#include <memory>
 #include <vector>
 
 #include <types/types.h>
@@ -12,6 +11,7 @@
 #include "./process_context.h"
 #include "./process_depth.h"
 #include "./runtime_host.h"
+#include "./service_list.h"
 
 namespace hkp
 {
@@ -22,7 +22,7 @@ class SubRuntime;
 class WebsocketServer;
 class RuntimeConfiguration;
 
-class Runtime : public RuntimeHost
+class Runtime : public RuntimeHost, public std::enable_shared_from_this<Runtime>
 {
 public:
   Runtime(
@@ -94,6 +94,8 @@ public:
   bool holdsService(const std::string& instanceId) const;
 
   // ── RuntimeHost overrides ────────────────────────────────────────────────
+  // Null, and nothing run, when the service is no longer here: one that still
+  // emits as it is removed has nothing after it.
   Data processFrom(const Service &service, Data data, bool advanceBefore=true, std::function<void(Data)> callback = nullptr) override;
   const ProcessContext* currentContext() const override;
   Data withContext(const ProcessContext& context, std::function<Data()> fn) override;
@@ -147,9 +149,6 @@ public:
 
   bool rearrangeServices(const std::vector<std::string>& newOrder);
 
-  std::list<std::shared_ptr<Service>>::const_iterator findServiceById(const std::string& instanceId);
-  std::list<std::shared_ptr<Service>>::const_iterator findServiceById(const std::string& instanceId) const;
-
   // The service an address names, flat or scoped.
   //
   // The flat list is asked first, so an instanceId that happens to contain a
@@ -169,6 +168,16 @@ public:
   inline const std::string& getBoardName() const { return m_boardName; } 
 
 private:
+  // The service of that name in the list as it is now, or null.
+  std::shared_ptr<Service> findServiceById(const std::string& instanceId) const;
+  // Calls the services from `first` on. `services` is the list the run on this
+  // thread goes through and `run` the run, both held by the caller.
+  Data runServices(const ServiceList::Services& services,
+                   ServiceList::Services::const_iterator first, Data data,
+                   const ProcessContext& run,
+                   std::function<void(Data)> callback = nullptr);
+  void reclaimLater();
+
   std::string replaceHostWithExternalAddress(std::string url) const;
   std::string getRuntimeUrl() const;
   void sendServiceLifecycleNotification(const Service& service, const std::string& state, const Data& data);
@@ -191,7 +200,7 @@ private:
   bool m_garbageCollected = false;
   std::string m_runtimeName;
   std::string m_boardName;
-  std::list<std::shared_ptr<Service>> m_services; // TODO: not thread safe
+  ServiceList m_services;
   SecretVault m_vault;
   AssetStore m_assets;
   SlotStore m_slots;

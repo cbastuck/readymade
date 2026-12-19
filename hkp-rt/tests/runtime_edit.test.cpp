@@ -1,0 +1,280 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <app.h>
+#include <service.h>
+#include <types/data.h>
+
+#include "deadlock_watchdog.h"
+#include "main_thread_caller.h"
+
+using namespace hkp;
+
+// ──────────────────────────────────────────────────────────────────────────────
+// A board is edited while it runs: a service is added, moved or removed on one
+// thread while another is in the middle of the pipeline. A run goes to its end
+// through the services it started with; the next one sees the edit.
+// ──────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+// The services called, in order.
+class Trace {
+public:
+  void add(const std::string& id) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ids.push_back(id);
+  }
+  std::vector<std::string> take() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return std::exchange(m_ids, {});
+  }
+
+private:
+  std::mutex m_mutex;
+  std::vector<std::string> m_ids;
+};
+
+Trace g_trace;
+
+class Step final : public Service {
+public:
+  explicit Step(const std::string& id) : Service(id, serviceId()) {}
+  static std::string serviceId() { return "test-edit-step"; }
+  std::string getServiceId() const override { return serviceId(); }
+  Data process(Data data) override {
+    g_trace.add(getId());
+    return data;
+  }
+};
+
+// Holds the run in place until it is let go, then passes the value on: by
+// returning it, or by calling the services after it as a cache does on a miss.
+class Gate final : public Service {
+public:
+  explicit Gate(const std::string& id) : Service(id, serviceId()) {}
+  ~Gate() { s_destroyedOn = std::this_thread::get_id(); s_alive = false; }
+  static std::string serviceId() { return "test-edit-gate"; }
+  std::string getServiceId() const override { return serviceId(); }
+  Data process(Data data) override {
+    g_trace.add(getId());
+    s_alive = true;
+    s_entered.set_value();
+    s_release.get_future().wait();
+    return s_pulls ? next(data) : data;
+  }
+  static void reset(bool pulls) {
+    s_entered = std::promise<void>();
+    s_release = std::promise<void>();
+    s_pulls = pulls;
+  }
+  static inline std::promise<void> s_entered;
+  static inline std::promise<void> s_release;
+  static inline bool s_pulls = false;
+  static inline std::atomic<bool> s_alive{false};
+  static inline std::atomic<std::thread::id> s_destroyedOn{};
+};
+
+// Emits on a thread of its own, from when it is told to start until it is shut
+// down, as fast as it can.
+class Source final : public Service {
+public:
+  explicit Source(const std::string& id) : Service(id, serviceId()) {}
+  ~Source() { shutdown(); }
+  static std::string serviceId() { return "test-edit-source"; }
+  std::string getServiceId() const override { return serviceId(); }
+  Data process(Data data) override { return data; }
+  json configure(Data data) override {
+    const auto config = getJSONFromData(data);
+    if (config && config->contains("start"))
+      m_thread = std::thread([this] {
+        while (!m_stop) {
+          next(json{{"n", 1}});
+          ++s_runs;
+          // The reports of each run queue up on the event loop.
+          if (s_runs % 64 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      });
+    return Service::configure(data);
+  }
+  void shutdown() override {
+    m_stop = true;
+    if (m_thread.joinable())
+      m_thread.join();
+  }
+  static inline std::atomic<int> s_runs{0};
+
+private:
+  std::atomic<bool> m_stop{false};
+  std::thread m_thread;
+};
+
+// Emits when asked to, from wherever it is asked.
+class Emitter final : public Service {
+public:
+  explicit Emitter(const std::string& id) : Service(id, serviceId()) {}
+  static std::string serviceId() { return "test-edit-emitter"; }
+  std::string getServiceId() const override { return serviceId(); }
+  Data process(Data data) override { return data; }
+  // Its last emission comes after it was shut down, as it is destroyed.
+  ~Emitter() { s_lastWasNull = isNull(next(json{{"late", true}})); }
+  static inline bool s_lastWasNull = false;
+};
+
+json service(const std::string& serviceId, const std::string& id) {
+  return {{"serviceId", serviceId}, {"uuid", id}};
+}
+
+std::shared_ptr<App> appWith(json services) {
+  g_trace.take();
+  auto app = std::make_shared<App>();
+  app->registerService<Step>();
+  app->registerService<Gate>();
+  app->registerService<Source>();
+  app->registerService<Emitter>();
+  app->createRuntime(json{{"id", "rt-1"}, {"name", "Runtime"}, {"services", std::move(services)}});
+  return app;
+}
+
+void append(App& app, const std::string& serviceId, const std::string& id) {
+  ServiceConfiguration config;
+  config.serviceId = serviceId;
+  config.instanceId = id;
+  app.appendService("rt-1", config);
+}
+
+using Ids = std::vector<std::string>;
+
+// A run that is held inside the gate, on a thread of its own.
+struct HeldRun {
+  explicit HeldRun(App& app, bool pulls = false) {
+    Gate::reset(pulls);
+    thread = std::thread([this, &app] {
+      id = std::this_thread::get_id();
+      result = app.processRuntime("rt-1", Data(json{{"value", 1}}));
+    });
+    Gate::s_entered.get_future().wait();
+  }
+  void finish() {
+    Gate::s_release.set_value();
+    thread.join();
+  }
+  std::thread::id id;
+  std::thread thread;
+  Data result;
+};
+
+} // namespace
+
+TEST_CASE("a run goes on through the services it started with", "[runtime][edit]") {
+  auto app = appWith(json::array({
+    service(Step::serviceId(), "a"), service(Gate::serviceId(), "gate"),
+    service(Step::serviceId(), "b"), service(Step::serviceId(), "c"),
+  }));
+  HeldRun run(*app);
+
+  SECTION("when one ahead of it is removed") {
+    REQUIRE_FALSE(app->removeService("rt-1", "b").is_null());
+    run.finish();
+    REQUIRE(g_trace.take() == Ids{"a", "gate", "b", "c"});
+
+    HeldRun next(*app);
+    next.finish();
+    REQUIRE(g_trace.take() == Ids{"a", "gate", "c"});
+  }
+  SECTION("when one is added") {
+    append(*app, Step::serviceId(), "d");
+    run.finish();
+    REQUIRE(g_trace.take() == Ids{"a", "gate", "b", "c"});
+
+    HeldRun next(*app);
+    next.finish();
+    REQUIRE(g_trace.take() == Ids{"a", "gate", "b", "c", "d"});
+  }
+  SECTION("when they are rearranged") {
+    REQUIRE_FALSE(app->rearrangeServices("rt-1", {"c", "gate", "a", "b"}).is_null());
+    run.finish();
+    REQUIRE(g_trace.take() == Ids{"a", "gate", "b", "c"});
+
+    HeldRun next(*app);
+    next.finish();
+    REQUIRE(g_trace.take() == Ids{"c", "gate", "a", "b"});
+  }
+}
+
+TEST_CASE("a service removed while it is running finishes the run", "[runtime][edit]") {
+  auto app = appWith(json::array({
+    service(Gate::serviceId(), "gate"), service(Step::serviceId(), "after"),
+  }));
+  // Returning its result, and calling the services after it itself.
+  const bool pulls = GENERATE(false, true);
+  HeldRun run(*app, pulls);
+
+  REQUIRE_FALSE(app->removeService("rt-1", "gate").is_null());
+  REQUIRE(app->getServices("rt-1").size() == 1);
+  REQUIRE(Gate::s_alive);
+
+  run.finish();
+  REQUIRE(g_trace.take()[1] == "after");
+  REQUIRE_FALSE(isNull(run.result));
+
+  // Destroyed once nobody is running it, and not by the run: that may be a
+  // realtime thread, or the service's own.
+  REQUIRE(waitUntil([] { return !Gate::s_alive; }));
+  REQUIRE(Gate::s_destroyedOn.load() != run.id);
+}
+
+TEST_CASE("a removed service is destroyed at once when nothing runs", "[runtime][edit]") {
+  auto app = appWith(json::array({service(Gate::serviceId(), "gate")}));
+  Gate::s_alive = true;
+  REQUIRE_FALSE(app->removeService("rt-1", "gate").is_null());
+  REQUIRE_FALSE(Gate::s_alive);
+}
+
+TEST_CASE("what a service emits after it was removed goes nowhere", "[runtime][edit]") {
+  auto app = appWith(json::array({
+    service(Emitter::serviceId(), "emitter"), service(Step::serviceId(), "after"),
+  }));
+  Emitter::s_lastWasNull = false;
+  REQUIRE_FALSE(app->removeService("rt-1", "emitter").is_null());
+  REQUIRE(Emitter::s_lastWasNull);
+  REQUIRE(g_trace.take().empty());
+}
+
+TEST_CASE("services are added, moved and removed while a source emits", "[runtime][edit][stress]") {
+  DeadlockWatchdog watchdog("editing a runtime waits for its runs", 60);
+  auto app = appWith(json::array({
+    service(Source::serviceId(), "source"), service(Step::serviceId(), "a"),
+    service(Step::serviceId(), "last"),
+  }));
+  app->configureService("rt-1", "source", json{{"start", true}});
+  const int before = Source::s_runs;
+  std::atomic<bool> stop{false};
+  std::thread reader([&] {
+    while (!stop) {
+      app->getServices("rt-1");
+      app->getServiceState("rt-1", "a");
+      g_trace.take();
+    }
+  });
+  for (int i = 0; i < 400; ++i) {
+    append(*app, Step::serviceId(), "b");
+    app->rearrangeServices("rt-1", {"source", "b", "a", "last"});
+    app->removeService("rt-1", "b");
+  }
+  const bool ran = waitUntil([&] { return Source::s_runs > before + 100; });
+  stop = true;
+  reader.join();
+  REQUIRE(ran);
+  REQUIRE(app->getServices("rt-1").size() == 3);
+}

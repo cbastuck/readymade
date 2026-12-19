@@ -1,6 +1,8 @@
 #include "./runtime.h"
 
+#include <algorithm>
 #include <fstream>
+#include <optional>
 #include <boost/beast.hpp>
 
 #include "./address.h"
@@ -31,20 +33,57 @@ namespace
 //
 // A frame points at a context its caller keeps alive for as long as the frame
 // stands, so entering a call copies nothing.
+//
+// `services` is the list this thread is running through, null when it is in a
+// call but not in the pipeline. A service that calls the ones after it — a
+// cache on a miss — continues in the list it was called from, so an edit
+// meanwhile cannot take its place away.
 struct ContextFrame
 {
   const Runtime* runtime;
   const ProcessContext* context;
+  const ServiceList::Services* services;
   const ContextFrame* outer;
 };
 
 thread_local const ContextFrame* t_frame = nullptr;
 
+// Another runtime's call on this thread is not this runtime's: the nearest
+// frame of its own is, and there are never more than a few to pass over.
+const ContextFrame* frameOf(const Runtime* runtime)
+{
+  const auto* frame = t_frame;
+  while (frame && frame->runtime != runtime)
+  {
+    frame = frame->outer;
+  }
+  return frame;
+}
+
+const ServiceList::Services* servicesInRun(const Runtime* runtime)
+{
+  const auto* frame = frameOf(runtime);
+  return frame ? frame->services : nullptr;
+}
+
+ServiceList::Services::const_iterator findIn(const ServiceList::Services& services,
+                                             const std::string& instanceId)
+{
+  return std::find_if(services.cbegin(), services.cend(),
+                      [&instanceId](const auto& svc) { return svc->getId() == instanceId; });
+}
+
 class ContextScope
 {
 public:
+  // Inside a run, its list stays the one this thread goes through.
   ContextScope(const Runtime* runtime, const ProcessContext* context)
-    : m_frame{runtime, context, t_frame}
+    : ContextScope(runtime, context, servicesInRun(runtime))
+  {
+  }
+  ContextScope(const Runtime* runtime, const ProcessContext* context,
+               const ServiceList::Services* services)
+    : m_frame{runtime, context, services, t_frame}
   {
     t_frame = &m_frame;
   }
@@ -56,12 +95,35 @@ private:
   ContextFrame m_frame;
 };
 
+// A run through the pipeline on this thread: in the list of the run around it,
+// and in the current one when there is none.
+class RunScope
+{
+public:
+  RunScope(const Runtime* runtime, const ServiceList& list, const ProcessContext* context)
+    : m_services(servicesInRun(runtime))
+  {
+    if (!m_services)
+    {
+      m_services = &*m_reader.emplace(list);
+    }
+    m_context.emplace(runtime, context, m_services);
+  }
+  const ServiceList::Services& services() const { return *m_services; }
+
+private:
+  std::optional<ServiceList::Reader> m_reader;
+  const ServiceList::Services* m_services;
+  std::optional<ContextScope> m_context;
+};
+
 }
 
 Runtime::Runtime(OwnsMe<App> app, const std::string& runtimeId, const std::string& runtimeName)
   : m_app(app)
   , m_runtimeId(runtimeId)
   , m_runtimeName(runtimeName)
+  , m_services([this]() { reclaimLater(); })
   , m_boardRun(std::make_shared<const ProcessContext>(ProcessContext::newRun("board")))
 {
   // Notifications are served by the shared Server WebSocket (one port for the
@@ -75,10 +137,24 @@ Runtime::~Runtime()
   // process context, everything — is still fully alive. A worker's final emit()
   // then traverses a live pipeline; joining later (during member destruction)
   // would let it touch already-destroyed state.
-  for (auto& svc : m_services)
+  ServiceList::Reader services(m_services);
+  for (const auto& svc : *services)
   {
     svc->shutdown();
   }
+}
+
+void Runtime::reclaimLater()
+{
+  // On the event loop, because this may be a realtime thread, or a thread of
+  // the very service to be destroyed, which waits for that thread. Nothing to
+  // do once the runtime is gone: everything went with it.
+  m_app->postCallback([weak = weak_from_this()]() {
+    if (const auto runtime = weak.lock())
+    {
+      runtime->m_services.reclaim();
+    }
+  });
 }
 
 void Runtime::onWebSocketMessage(const std::string& message, bool isBinary,
@@ -149,8 +225,6 @@ void Runtime::load(const json& buffer)
 
 void Runtime::load(const RuntimeConfiguration& config)
 {
-  m_services.clear();
-
   if (!config.boardName.empty())
   {
     m_boardName = config.boardName;
@@ -168,27 +242,33 @@ void Runtime::load(const RuntimeConfiguration& config)
   // Likewise assets: a service that loads its content while being configured
   // asks for it during construction.
   m_assets.replace(config.assets);
-  auto services = config.services;
-  for (auto &service : services)
+  ServiceList::Services services;
+  for (const auto& service : config.services)
   {
-    std::string serviceId = service.serviceId;
-    std::string instanceId = service.instanceId;
+    const std::string serviceId = service.serviceId;
+    const std::string instanceId = service.instanceId;
     auto svc = m_app->createService(serviceId, instanceId);
     if (!svc)
     {
       throw std::runtime_error("Service not found: " + serviceId);
     }
     svc->setParentRuntime(*this);
-    m_services.push_back(svc); // this implicitly connects
+    services.push_back(svc); // this implicitly connects
   }
 
-  auto service = m_services.begin();
-  for (auto &config : services)
+  // Every service is in its place before the first is configured: one that
+  // starts while being configured may emit at once.
+  m_services.edit([&services](ServiceList::Services& current) {
+    current = services;
+    return true;
+  });
+
+  auto service = services.begin();
+  for (const auto& entry : config.services)
   {
-    auto cfg = config.state;
-    if (!cfg.is_null())
+    if (!entry.state.is_null())
     {
-      if ((*service)->configure(cfg).is_null())
+      if ((*service)->configure(entry.state).is_null())
       {
         throw std::runtime_error("Runtime::load: failed to configure service");
       }
@@ -211,7 +291,8 @@ RuntimeConfiguration Runtime::getConfiguration() const
   config.logging = m_logging;
   config.logLevel = toString(m_logLevel);
 
-  for (auto &svc : m_services)
+  ServiceList::Reader services(m_services);
+  for (const auto& svc : *services)
   {
     ServiceConfiguration sc;
     sc.serviceId = svc->getServiceId();
@@ -289,7 +370,8 @@ json Runtime::getServiceState(const std::string &instanceId) const
 json Runtime::getServices() const
 {
   json services;
-  for (auto &svc : m_services)
+  ServiceList::Reader current(m_services);
+  for (const auto& svc : *current)
   {
     auto s = json{
       { "serviceId", svc->getServiceId() },
@@ -387,14 +469,8 @@ void Runtime::notifyProcessFinished(const Service& service, const Data& data)
 
 const ProcessContext* Runtime::currentContext() const
 {
-  // Another runtime's call on this thread is not this runtime's: the nearest
-  // frame of its own is, and there are never more than a few to pass over.
-  for (const auto* frame = t_frame; frame; frame = frame->outer)
-  {
-    if (frame->runtime == this)
-      return frame->context;
-  }
-  return nullptr;
+  const auto* frame = frameOf(this);
+  return frame ? frame->context : nullptr;
 }
 
 std::shared_ptr<const ProcessContext> Runtime::autonomousRun() const
@@ -418,14 +494,15 @@ Data Runtime::process(Data data, const ProcessContext& context)
   // Restored rather than cleared, so that a service calling back into this
   // runtime from inside its own process — the pull a cache miss performs —
   // leaves the outer call running under what it started with.
-  ContextScope scope(this, &context);
+  RunScope scope(this, m_services, &context);
+  const auto& services = scope.services();
 
   // Every onProcessBegin is paired with an onProcessEnd, empty runtime included:
   // the depth they count decides when a result leaves this runtime, and one
   // left unbalanced keeps every later result from leaving. With no services the
   // input is the result, passed on unchanged.
   onProcessBegin();
-  auto result = m_services.empty() ? data : processFrom(*m_services.front(), data, false);
+  auto result = services.empty() ? data : runServices(services, services.cbegin(), data, context);
   return onProcessEnd(result, &context);
 }
 
@@ -438,34 +515,35 @@ Data Runtime::processAt(const std::string& instanceId, Data data)
 Data Runtime::processAt(const std::string& instanceId, Data data,
                         const ProcessContext& context)
 {
-  auto it = findServiceById(instanceId);
-  if (it == m_services.cend())
   {
-    // Not one of this runtime's own: a scoped address enters the pipeline that
-    // holds it instead, and runs to the end of *that* list. What it produces is
-    // the nested pipeline's answer.
-    const auto segments = splitAddress(instanceId);
-    if (segments.size() > 1)
+    // The same context bookkeeping process() does, and for the same reason: a
+    // service pulling back into this runtime from inside its own call must leave
+    // the outer call running under what it started with.
+    RunScope scope(this, m_services, &context);
+    const auto& services = scope.services();
+    const auto it = findIn(services, instanceId);
+    if (it != services.cend())
     {
-      auto head = findServiceById(segments[0]);
-      if (head != m_services.cend())
-      {
-        Data nested;
-        if ((*head)->processNested(restOfAddress(segments, 1), data, nested))
-          return nested;
-      }
+      onProcessBegin();
+      auto result = runServices(services, it, data, context);
+      return onProcessEnd(result, &context);
     }
-    throw std::runtime_error("Runtime::processAt service not found in runtime");
   }
 
-  // The same context bookkeeping process() does, and for the same reason: a
-  // service pulling back into this runtime from inside its own call must leave
-  // the outer call running under what it started with.
-  ContextScope scope(this, &context);
-
-  onProcessBegin();
-  auto result = processFrom(**it, data, /*advanceBefore=*/false);
-  return onProcessEnd(result, &context);
+  // Not one of this runtime's own: a scoped address enters the pipeline that
+  // holds it instead, and runs to the end of *that* list. What it produces is
+  // the nested pipeline's answer.
+  const auto segments = splitAddress(instanceId);
+  if (segments.size() > 1)
+  {
+    if (const auto head = findServiceById(segments[0]))
+    {
+      Data nested;
+      if (head->processNested(restOfAddress(segments, 1), data, nested))
+        return nested;
+    }
+  }
+  throw std::runtime_error("Runtime::processAt service not found in runtime");
 }
 
 Data Runtime::withContext(const ProcessContext& context, std::function<Data()> fn)
@@ -476,12 +554,12 @@ Data Runtime::withContext(const ProcessContext& context, std::function<Data()> f
 
 bool Runtime::holdsService(const std::string& instanceId) const
 {
-  if (findServiceById(instanceId) != m_services.cend())
+  if (findServiceById(instanceId))
   {
     return true;
   }
   const auto segments = splitAddress(instanceId);
-  return segments.size() > 1 && findServiceById(segments[0]) != m_services.cend();
+  return segments.size() > 1 && findServiceById(segments[0]);
 }
 
 void Runtime::log(const Service& svc, LogLevel level, const std::string& event,
@@ -565,28 +643,44 @@ void Runtime::registerLogTarget(std::function<void(const LogEntry&)> target)
 
 Data Runtime::processFrom(const Service &service, Data data, bool advanceBefore, std::function<void(Data)> callback)
 {
-  const ProcessContext* run = currentContext();
-  if (!run)
+  const auto* frame = frameOf(this);
+  if (frame && frame->services)
   {
-    // Nobody asked for this: a source handing on what it produced. Entered
-    // without a copy, a closure or an id of its own, because a streaming
-    // source arrives here for every buffer.
-    const auto autonomous = autonomousRun();
-    ContextScope scope(this, autonomous.get());
-    return processFrom(service, std::move(data), advanceBefore, std::move(callback));
-  }
-  onProcessBegin();
-  auto it = findServiceById(service.getId());
-  if (it == m_services.cend())
-  {
-    throw std::runtime_error("Runtime::processNext service not found in runtime");
+    // Called from inside a run: a service handing on before it returns.
+    const auto& services = *frame->services;
+    const auto it = findIn(services, service.getId());
+    if (it != services.cend())
+    {
+      return runServices(services, advanceBefore ? std::next(it) : it, std::move(data),
+                         *frame->context, std::move(callback));
+    }
   }
 
-  for (auto next = advanceBefore ? std::next(it) : it;
-       next != m_services.cend();
-       ++next)
+  // Nobody asked for this when there is no call around it: a source handing on
+  // what it produced. Entered without a copy, a closure or an id of its own,
+  // because a streaming source arrives here for every buffer.
+  const auto autonomous = frame ? nullptr : autonomousRun();
+  const ProcessContext* run = frame ? frame->context : autonomous.get();
+
+  ServiceList::Reader services(m_services);
+  const auto it = findIn(*services, service.getId());
+  if (it == services->cend())
   {
-    if (run->expired())
+    return Null();
+  }
+  ContextScope scope(this, run, &*services);
+  return runServices(*services, advanceBefore ? std::next(it) : it, std::move(data), *run,
+                     std::move(callback));
+}
+
+Data Runtime::runServices(const ServiceList::Services& services,
+                          ServiceList::Services::const_iterator first, Data data,
+                          const ProcessContext& run, std::function<void(Data)> callback)
+{
+  onProcessBegin();
+  for (auto next = first; next != services.cend(); ++next)
+  {
+    if (run.expired())
       return onProcessEnd(Null());
     sendServiceLifecycleNotification(**next, "call-process", data);
     // The flow itself, at debug: which service the runtime called, and below,
@@ -617,9 +711,9 @@ Data Runtime::processFrom(const Service &service, Data data, bool advanceBefore,
     if (timed)
     {
       LogEntry done;
-      done.runId = run->runId;
-      done.parentRunId = run->parentRunId;
-      if (const auto person = run->personActor())
+      done.runId = run.runId;
+      done.parentRunId = run.parentRunId;
+      if (const auto person = run.personActor())
         done.caller = person->caller.sub;
       done.ts = isoTimestamp();
       done.runtimeId = m_runtimeId;
@@ -695,7 +789,10 @@ json Runtime::appendService(const ServiceConfiguration& newService)
     return false;
   }
   svc->setParentRuntime(*this);
-  m_services.push_back(svc);
+  m_services.edit([&svc](ServiceList::Services& services) {
+    services.push_back(svc);
+    return true;
+  });
   if (!newService.state.is_null())
   {
     return svc->configure(newService.state);
@@ -705,34 +802,37 @@ json Runtime::appendService(const ServiceConfiguration& newService)
 
 bool Runtime::removeService(const std::string& instanceId)
 {
-  auto it = findServiceById(instanceId);
-  if (it == m_services.end())
+  const auto removed = findServiceById(instanceId);
+  if (!removed)
   {
     return false;
   }
   // Before it leaves the list: what it still emits on a thread of its own looks
-  // for its place there. Not by position afterwards, which that may have moved.
-  const auto removed = *it;
+  // for its place there.
   removed->shutdown();
-  m_services.remove(removed);
-  return true;
+  // Runs in progress still call it. It is destroyed when the last of them is
+  // done, and here when there is none.
+  return m_services.edit([&removed](ServiceList::Services& services) {
+    return std::erase(services, removed) > 0;
+  });
 }
 
 bool Runtime::insertService(std::shared_ptr<Service> newService, std::shared_ptr<Service> predecessor)
 {
-  if (predecessor)
-  {
-    auto it = findServiceById(predecessor->getId());
-    if (it == m_services.cend())
+  return m_services.edit([&](ServiceList::Services& services) {
+    auto position = services.cend();
+    if (predecessor)
     {
-      throw std::runtime_error("Runtime::insert: predecessor not found in runtime");
+      const auto it = findIn(services, predecessor->getId());
+      if (it == services.cend())
+      {
+        throw std::runtime_error("Runtime::insert: predecessor not found in runtime");
+      }
+      position = std::next(it);
     }
-    m_services.insert(std::next(it), newService);
+    services.insert(position, newService);
     return true;
-  }
-
-  m_services.push_back(newService);
-  return true;
+  });
 }
 
 std::shared_ptr<SubRuntime> Runtime::createSubRuntime(const Service& ownerInParent,
@@ -755,60 +855,50 @@ std::shared_ptr<SubRuntime> Runtime::createSubRuntime(const Service& ownerInPare
 
 bool Runtime::rearrangeServices(const std::vector<std::string>& newOrder)
 {
-  std::list<std::shared_ptr<Service>> sorted;
-  for (auto &id : newOrder)
-  {
-    auto it = findServiceById(id);
-    if (it == m_services.cend())
+  return m_services.edit([&newOrder](ServiceList::Services& services) {
+    ServiceList::Services sorted;
+    for (const auto& id : newOrder)
     {
-      return false;
+      const auto it = findIn(services, id);
+      if (it == services.cend())
+      {
+        return false;
+      }
+      sorted.push_back(*it);
     }
-    sorted.push_back(*it);
-  }
-  m_services = sorted;
-  return true;
+    services = std::move(sorted);
+    return true;
+  });
 }
 
 bool Runtime::isConnected(const Service &svc) const
 {
-  return findServiceById(svc.getId()) != m_services.cend();
+  ServiceList::Reader services(m_services);
+  return findIn(*services, svc.getId()) != services->cend();
 }
 
-std::list<std::shared_ptr<Service>>::const_iterator Runtime::findServiceById(const std::string& instanceId) 
+std::shared_ptr<Service> Runtime::findServiceById(const std::string& instanceId) const
 {
-  return std::find_if(
-    m_services.begin(), 
-    m_services.end(), 
-    [&instanceId](auto svc) { return svc->getId() == instanceId; }
-  );
-}
-
-std::list<std::shared_ptr<Service>>::const_iterator Runtime::findServiceById(const std::string& instanceId) const
-{
-  return std::find_if(
-    m_services.cbegin(), 
-    m_services.cend(), 
-    [&instanceId](auto ptr) { return ptr.get()->getId() == instanceId; }
-  );
+  ServiceList::Reader services(m_services);
+  const auto it = findIn(*services, instanceId);
+  return it == services->cend() ? nullptr : *it;
 }
 
 std::shared_ptr<Service> Runtime::resolveService(const std::string& address) const
 {
-  auto direct = findServiceById(address);
-  if (direct != m_services.cend())
-    return *direct;
+  if (auto direct = findServiceById(address))
+    return direct;
 
   const auto segments = splitAddress(address);
   if (segments.size() < 2)
     return nullptr;
 
-  auto head = findServiceById(segments[0]);
-  if (head == m_services.cend())
+  auto current = findServiceById(segments[0]);
+  if (!current)
     return nullptr;
 
   // A partial address is a miss, not a match: answering with the nearest
   // service the path did reach would act on something nobody named.
-  std::shared_ptr<Service> current = *head;
   for (size_t i = 1; i < segments.size(); ++i)
   {
     current = current->findNested(segments[i]);

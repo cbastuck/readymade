@@ -490,6 +490,11 @@ service is skipped rather than removed, and `null` ends the pass. `next()` also
 takes a *starting* service — which is what makes the pull and early-return
 patterns below possible.
 
+hkp-rt runs a board on several threads at once, and a board is edited while it
+runs. There a pass goes to its end through the services it started with: one
+added, moved or removed meanwhile changes the next pass, not the one in progress
+(`hkp-rt/lib/src/service_list.h`).
+
 ### Control flow
 
 Four mechanisms, and they are not all implemented everywhere:
@@ -503,7 +508,7 @@ Four mechanisms, and they are not all implemented everywhere:
 
 hkp-node and the browser break on `null`/`undefined` only — do not write a board
 that relies on early return there. The loops to read are
-`hkp-rt/lib/src/runtime.cpp` (`processFrom`), `hkp-node/src/runtime.ts`
+`hkp-rt/lib/src/runtime.cpp` (`runServices`), `hkp-node/src/runtime.ts`
 (`processFromIndex`), `hkp-python/src/hkp/runtime.py`, and
 `BrowserRuntimeScope.next`.
 
