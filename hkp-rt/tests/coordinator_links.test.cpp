@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -416,6 +417,69 @@ json provision(json services = json::array({
     {"services", std::move(services)},
   };
 }
+
+/** Opened once; whoever waits before that is held until then. */
+class Gate
+{
+public:
+  void open()
+  {
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_open = true;
+    }
+    m_changed.notify_all();
+  }
+  // Bounded, so that a test which fails does not hang instead.
+  bool wait(std::chrono::seconds atMost = std::chrono::seconds(20))
+  {
+    std::unique_lock<std::mutex> lock(m_mutex);
+    return m_changed.wait_for(lock, atMost, [this]() { return m_open; });
+  }
+
+private:
+  std::mutex m_mutex;
+  std::condition_variable m_changed;
+  bool m_open = false;
+};
+
+/** Holds whoever saves nothing, which is what losing the only link does. */
+class HoldingStore final : public LinkStore
+{
+public:
+  std::vector<LinkRecord> load() override { return {}; }
+  void save(const std::vector<LinkRecord>& records) override
+  {
+    if (records.empty())
+    {
+      reached.open();
+      release.wait();
+    }
+  }
+
+  Gate reached;
+  Gate release;
+};
+
+/** Holds the pipeline on its first input. */
+class Holding final : public Service
+{
+public:
+  explicit Holding(const std::string& instanceId) : Service(instanceId, serviceId()) {}
+  static std::string serviceId() { return "holding"; }
+  std::string getServiceId() const override { return serviceId(); }
+  json configure(Data) override { return json::object(); }
+  json getState() const override { return json::object(); }
+  Data process(Data data) override
+  {
+    s_reached->open();
+    s_release->wait();
+    return data;
+  }
+
+  static inline std::shared_ptr<Gate> s_reached;
+  static inline std::shared_ptr<Gate> s_release;
+};
 
 std::string temporaryFile(const std::string& name)
 {
@@ -1046,6 +1110,76 @@ TEST_CASE("credentials come from the client, and missing ones are named",
   REQUIRE(built["data"]["missingSecrets"] == json::array({"api.token"}));
   // What the coordinator is told names the reference, never the value.
   REQUIRE(built.dump().find("hunter2") == std::string::npos);
+}
+
+TEST_CASE("an app is never destroyed on its own event loop", "[links][shutdown]") {
+  // Destroying it waits for that loop's thread, which cannot wait for itself.
+  //
+  // The loop is held inside one of the links' own callbacks while everybody
+  // else lets go, so whatever that callback holds is released last, and there.
+  // It takes the five seconds the links wait for a loop that does not answer.
+  FakeCoordinator coordinator;
+  auto store = std::make_shared<HoldingStore>();
+  auto app = makeApp();
+  auto links = std::make_unique<CoordinatorLinks>(app, store, fast());
+  REQUIRE(links->introduce(introduction(coordinator)).empty());
+
+  // A revoked ticket is forgotten on the event loop.
+  coordinator.close(4403);
+  REQUIRE(store->reached.wait());
+
+  links.reset();
+  // Letting go of the app waits for the loop, so what holds the loop has to be
+  // released from elsewhere, and only once the app has been let go of here.
+  std::thread releaser([store]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    store->release.open();
+  });
+  std::weak_ptr<App> gone = app;
+  app.reset();
+  // By the one who let go of it last, so it is gone by now.
+  const bool destroyedHere = gone.expired();
+  releaser.join();
+
+  REQUIRE(destroyedHere);
+}
+
+TEST_CASE("work still waiting when the links stop keeps nothing alive",
+          "[links][shutdown]") {
+  Holding::s_reached = std::make_shared<Gate>();
+  Holding::s_release = std::make_shared<Gate>();
+  FakeCoordinator coordinator;
+  auto store = createMemoryLinkStore();
+  auto app = makeApp();
+  app->registerService<Holding>();
+  auto links = std::make_unique<CoordinatorLinks>(app, store, fast());
+  REQUIRE(links->introduce(introduction(coordinator)).empty());
+  REQUIRE(coordinator.request("provision", provision(json::array({
+    json{{"uuid", "holding-1"}, {"serviceId", "holding"}, {"state", json::object()}},
+  })))["ok"] == true);
+
+  // The first is held by the service; the others wait behind it.
+  for (int i = 0; i < 3; ++i)
+  {
+    coordinator.send(json{{"type", "processRuntime"}, {"params", json{{"run", i}}}});
+  }
+  REQUIRE(Holding::s_reached->wait());
+  // Until they have arrived, which nothing says.
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+  std::thread releaser([release = Holding::s_release]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    release->open();
+  });
+  links.reset();
+  releaser.join();
+
+  std::weak_ptr<App> appGone = app;
+  std::weak_ptr<LinkStore> storeGone = store;
+  app.reset();
+  store.reset();
+  REQUIRE(appGone.expired());
+  REQUIRE(storeGone.expired());
 }
 
 TEST_CASE("tickets on disk are readable by their owner only", "[links][store]") {

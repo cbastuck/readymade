@@ -121,6 +121,10 @@ public:
 
 private:
   struct impl;
+  // Owned here and not by the impl: something still running on the app's event
+  // loop can hold the impl for longer than this exists, and an app must not be
+  // let go of there. Declared first, so that it is released last.
+  std::shared_ptr<App> m_app;
   std::shared_ptr<impl> m_impl;
 };
 

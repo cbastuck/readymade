@@ -30,6 +30,9 @@ class App
 {
 public:
   App();
+  // Waits for the event loop's thread, so it must not run there: nothing
+  // posted to the loop may own the app. A pointer will do, since the app
+  // outlasts everything the loop runs.
   ~App();
 
   // A runtime id is unique within a space, and there are two kinds. What a

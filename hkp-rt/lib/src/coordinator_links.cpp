@@ -314,8 +314,8 @@ std::string joinUrlFor(const std::string& coordinatorUrl)
 
 struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorLinks::impl>
 {
-  impl(std::shared_ptr<App> a, std::shared_ptr<LinkStore> s, CoordinatorLinksOptions o)
-    : app(std::move(a))
+  impl(App& a, std::shared_ptr<LinkStore> s, CoordinatorLinksOptions o)
+    : app(&a)
     , store(std::move(s))
     , options(std::move(o))
     , workGuard(net::make_work_guard(work))
@@ -323,7 +323,11 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
   {
   }
 
-  std::shared_ptr<App> app;
+  // Not owned. What runs on the app's event loop keeps this alive while it
+  // runs, and may be the last to let go of it; owning the app here would then
+  // destroy the app on its own loop, which it waits for as it goes. That wait
+  // is also why this stays valid there: the app outlasts its loop's thread.
+  App* const app;
   std::shared_ptr<LinkStore> store;
   CoordinatorLinksOptions options;
 
@@ -335,6 +339,10 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
   // pipeline may run for a while, and the connection it arrived on has to go
   // on answering pings meanwhile or the coordinator takes the runtime for gone.
   // One thread, so what a coordinator asks happens in the order it asked.
+  //
+  // What is posted here holds `this` and no more: the worker is joined in
+  // stop(), and work still waiting then is never run and goes with this. An
+  // owning reference in it would keep this alive for good.
   net::io_context work;
   net::executor_work_guard<net::io_context::executor_type> workGuard;
   std::thread worker;
@@ -617,11 +625,10 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
       return;
     }
     app->clearRuntimeOutputSink(link->record.runtimeId, spaceOf(link->record));
-    auto self = shared_from_this();
     const LinkRecord record = link->record;
     // After whatever the coordinator last asked for, which may still be running.
-    net::post(work, [self, record]() {
-      self->app->removeRuntime(record.runtimeId, spaceOf(record));
+    net::post(work, [this, record]() {
+      app->removeRuntime(record.runtimeId, spaceOf(record));
     });
     persist();
   }
@@ -643,8 +650,6 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
 
   void onMessage(const std::shared_ptr<Link>& link, std::string message, bool isBinary)
   {
-    auto self = shared_from_this();
-
     if (isBinary)
     {
       // Input for the pipeline that holds bytes; see binary_frame.h.
@@ -654,8 +659,8 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
         return;
       }
       const json context = frame->header.contains("context") ? frame->header["context"] : json();
-      net::post(work, [self, link, frame = std::move(*frame), context]() {
-        self->process(link, binary_frame::fromBinary(frame.shape, frame.payload), context);
+      net::post(work, [this, link, frame = std::move(*frame), context]() {
+        process(link, binary_frame::fromBinary(frame.shape, frame.payload), context);
       });
       return;
     }
@@ -683,18 +688,18 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
       }
       const json params = parsed["params"];
       const json context = parsed.contains("context") ? parsed["context"] : json();
-      net::post(work, [self, link, params, context]() {
+      net::post(work, [this, link, params, context]() {
         // A null payload is a run with nothing on the input: JSON has no
         // undefined, so that is how a sender says it.
-        self->process(link, params.is_null() ? Data() : Data(params), context);
+        process(link, params.is_null() ? Data() : Data(params), context);
       });
       return;
     }
 
     if (type == "request")
     {
-      net::post(work, [self, link, request = std::move(parsed)]() {
-        self->answer(link, request);
+      net::post(work, [this, link, request = std::move(parsed)]() {
+        answer(link, request);
       });
     }
   }
@@ -870,17 +875,16 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
       // state, over this link and nowhere else.
       const auto context = ProcessContext::fromLink(
         request.contains("context") ? request["context"] : json());
-      auto self = shared_from_this();
       // After the answer, which says only that the work was taken: a pipeline
       // may run for longer than a coordinator waits for one.
-      net::post(work, [self, link, serviceUuid, params, context]() {
+      net::post(work, [this, link, serviceUuid, params, context]() {
         if (link->disposed)
         {
           return;
         }
         try
         {
-          self->app->processServiceAtAs(
+          app->processServiceAtAs(
             link->record.runtimeId, serviceUuid,
             params.is_null() ? Data() : Data(params), context, spaceOf(link->record));
         }
@@ -935,7 +939,8 @@ struct CoordinatorLinks::impl : public std::enable_shared_from_this<CoordinatorL
 CoordinatorLinks::CoordinatorLinks(std::shared_ptr<App> app,
                                    std::shared_ptr<LinkStore> store,
                                    CoordinatorLinksOptions options)
-  : m_impl(std::make_shared<impl>(std::move(app), std::move(store), std::move(options)))
+  : m_app(std::move(app))
+  , m_impl(std::make_shared<impl>(*m_app, std::move(store), std::move(options)))
 {
 }
 
