@@ -12,7 +12,7 @@ namespace beast = boost::beast;
 
 namespace hkp {
 
-unsigned int FloatRingBuffer::m_bufferAutoId = 0;
+std::atomic<unsigned int> FloatRingBuffer::m_bufferAutoId{0};
 
 FloatRingBuffer::FloatRingBuffer(std::string name) 
   : m_name(name), 

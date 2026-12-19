@@ -268,6 +268,52 @@ TEST_CASE("instrument keeps its host from being throttled only while a plugin is
   REQUIRE(LatencyCritical::heldCount() == before);
 }
 
+TEST_CASE("every caller of an instrument gets the block rendered for it", "[instrument][au]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  Instrument inst("dls");
+  inst.configure(Data(json{
+    {"pluginFormat", "au"},
+    {"pluginId", kAppleDlsId},
+    {"blockSize", 512},
+    {"channels", 2},
+  }));
+  REQUIRE(inst.getState()["loaded"] == true);
+
+  // Two requests rendered before either is read, as when a DAW and the board's
+  // own stream play one instrument.
+  auto first = inst.process(Data(json{{"frameCount", 256}}));
+  auto second = inst.process(Data(json{{"frameCount", 300}}));
+  REQUIRE(drainBuffer(first).size() == 256 * 2);
+  REQUIRE(drainBuffer(second).size() == 300 * 2);
+
+  // The same from two threads. Catch2 assertions stay on this one.
+  std::atomic<int> wrongBlocks{0};
+  const auto play = [&](int frames) {
+    for (int i = 0; i < 300; ++i)
+    {
+      auto rb = getRingBufferFromData(inst.process(Data(json{{"frameCount", frames}})));
+      std::vector<float> samples;
+      if (rb)
+      {
+        rb->consumeAvailable(samples, true);
+      }
+      if (samples.size() != static_cast<std::size_t>(frames) * 2)
+      {
+        ++wrongBlocks;
+      }
+    }
+  };
+  std::thread other(play, 128);
+  play(480);
+  other.join();
+  REQUIRE(wrongBlocks == 0);
+}
+
 TEST_CASE("instrument output composes directly into audio-encode (WAV)", "[instrument][au]")
 {
   if (!hasAppleDls())

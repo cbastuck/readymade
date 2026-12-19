@@ -34,6 +34,9 @@
  * Calls with no MIDI input (Undefined, Null, empty JSON, or transport-only
  * ticks) still render a full block so self-generating instruments,
  * arpeggiators, and note release tails work cleanly.
+ *
+ * Every call returns a buffer of its own, so callers on different threads each
+ * get the block rendered for them. They still share the one plugin and its time.
  */
 namespace hkp {
 
@@ -74,13 +77,12 @@ private:
   mutable bool m_scanned = false;
   mutable std::vector<plugin::PluginInfo> m_availablePlugins;
 
-  // Loaded plugin instance and reusable render buffers
+  // Loaded plugin instance and reusable render scratch
   plugin::AudioPluginPtr m_plugin;
   // Held exactly while m_plugin is: whoever plays it, often another app on this
   // machine, needs its blocks on time with this one in the background.
   std::optional<LatencyCritical> m_latencyCritical;
   std::vector<plugin::RawMidiEvent> m_pendingMidi;
-  std::shared_ptr<FloatRingBuffer> m_outputBuffer;
   std::vector<float> m_left;
   std::vector<float> m_right;
   std::vector<float> m_interleaved;

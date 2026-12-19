@@ -62,12 +62,12 @@ public:
   uint64_t getReadIndex() const { return m_readIndex.load(std::memory_order_relaxed); }
   uint64_t getWriteIndex() const { return m_writeIndex.load(std::memory_order_relaxed); }
 
-  unsigned int getInternalBufferSize() const { return N; }
+  static constexpr unsigned int getInternalBufferSize() { return N; }
 
   friend std::ostream& operator<<(std::ostream& os, const FloatRingBuffer& data);
 private:
-  static unsigned int m_bufferAutoId;
-  inline static const unsigned int N = 44100 * 2;
+  static std::atomic<unsigned int> m_bufferAutoId; // buffers are made on any thread
+  static constexpr unsigned int N = 44100 * 2;
   float m_buffer[N];
   // Positions in the stream, never wrapped: the slot is `index % N`. 64 bits
   // because N does not divide 2^32 — a 32-bit index jumps to a different slot

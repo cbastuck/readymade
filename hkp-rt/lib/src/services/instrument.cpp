@@ -302,7 +302,6 @@ json transportToJson(const plugin::Transport& t)
 
 Instrument::Instrument(const std::string& instanceId)
   : Service(instanceId, serviceId())
-  , m_outputBuffer(std::make_shared<FloatRingBuffer>(instanceId))
 {
 }
 
@@ -385,12 +384,8 @@ bool Instrument::reloadPluginLocked()
   m_latencyCritical.reset();
   m_error.clear();
 
-  // Drain any stale audio and queued MIDI from a prior plugin instance.
+  // Drop MIDI queued for a prior plugin instance.
   m_pendingMidi.clear();
-  if (m_outputBuffer)
-  {
-    m_outputBuffer->skipSamples(m_outputBuffer->availableCount());
-  }
 
   if (m_pluginId.empty())
   {
@@ -535,7 +530,7 @@ json Instrument::configure(Data data)
 
       if (cfg->contains("blockSize") && (*cfg)["blockSize"].is_number_integer())
       {
-        const int maxForRing = static_cast<int>(m_outputBuffer->getInternalBufferSize()) / m_channels;
+        const int maxForRing = static_cast<int>(FloatRingBuffer::getInternalBufferSize()) / m_channels;
         const int bs = std::clamp((*cfg)["blockSize"].get<int>(), kMinBlockSize, maxForRing);
         if (bs != m_blockSize)
         {
@@ -605,10 +600,6 @@ json Instrument::configure(Data data)
         if (m_plugin)
         {
           m_plugin->reset();
-        }
-        if (m_outputBuffer)
-        {
-          m_outputBuffer->skipSamples(m_outputBuffer->availableCount());
         }
       }
 
@@ -1207,7 +1198,7 @@ Data Instrument::process(Data data)
     m_pendingMidi.clear();
   }
 
-  const int maxForRing = static_cast<int>(m_outputBuffer->getInternalBufferSize()) / m_channels;
+  const int maxForRing = static_cast<int>(FloatRingBuffer::getInternalBufferSize()) / m_channels;
   frames = std::clamp(frames, kMinBlockSize, maxForRing);
 
   for (auto& e : events)
@@ -1249,18 +1240,13 @@ Data Instrument::process(Data data)
     }
   }
 
-  // Ensure space in the ring buffer if an upstream caller didn't drain earlier blocks.
-  const unsigned int capacity = m_outputBuffer->getInternalBufferSize();
-  const unsigned int avail = m_outputBuffer->availableCount();
-  if (avail + totalSamples > capacity)
-  {
-    m_outputBuffer->skipSamples(static_cast<unsigned int>(avail + totalSamples - capacity));
-  }
-
-  m_outputBuffer->appendBinary(reinterpret_cast<const char*>(m_interleaved.data()),
-                               static_cast<unsigned int>(totalSamples * sizeof(float)));
+  // A buffer of its own for every block: the caller reads it after m_mutex is
+  // released, when another caller may already be rendering the next one.
+  auto output = std::make_shared<FloatRingBuffer>(getId());
+  output->appendBinary(reinterpret_cast<const char*>(m_interleaved.data()),
+                       static_cast<unsigned int>(totalSamples * sizeof(float)));
   m_error.clear();
-  return Data(m_outputBuffer);
+  return Data(output);
 }
 
 } // namespace hkp

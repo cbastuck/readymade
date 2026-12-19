@@ -37,7 +37,7 @@ While a plugin is loaded, the service tells macOS that its host is doing latency
 
 One-shot configure actions:
 - `{ "rescan": true }` — re-scan installed plugins and refresh `availablePlugins`
-- `{ "reset": true }` — silence held notes/tails and drain the output buffer
+- `{ "reset": true }` — silence held notes/tails and drop queued MIDI
 - `{ "capturePreset": true }` — capture the loaded plugin's current preset into `presetState`
 
 ## Input / Output
@@ -61,6 +61,7 @@ Place `instrument` inside `http-server-subservices` (`onRequest`):
 - `POST /render` (JSON or `application/octet-stream` raw MIDI, or empty body for transport-only ticks) drains any queued MIDI, renders one block of `blockSize` frames, and responds with `200 OK` `application/octet-stream` carrying interleaved float32 PCM samples.
 - `POST /midi` (or any payload with `"render": false`) queues raw MIDI events for the next rendered block and answers `{ "queued": N, "pending": M }` without advancing audio time or emitting an extra audio block.
 - On the caller side, pipe `http-client` into `audio-output` with `stream: true`, matching `sampleRate` and `channels` (`1` or `2`), for gapless Web Audio playback.
+- Every `/render` response carries the whole block rendered for that request, also when several callers render at once. They share one plugin, though: each request moves it on by a block, so two callers streaming at the same time each hear only part of what it plays. Stop the board's own stream while a DAW is playing the instrument, or give each caller an `instrument` of its own.
 
 ### Remote plugin UI
 
