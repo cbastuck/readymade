@@ -34,6 +34,11 @@ else()
 endif()
 option(HKP_PLUGINS_ENABLED "Enable native audio plugin hosting (AU on macOS)" ${_HKP_PLUGINS_DEFAULT})
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
+  list(APPEND PLATFORM_SRC src/common/main_thread_mac.mm)
+  set_source_files_properties(src/common/main_thread_mac.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+endif()
+
 if(HKP_PLUGINS_ENABLED AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
   message(STATUS "hkp-rt-lib: Audio Unit plugin hosting enabled")
   list(APPEND PLATFORM_SRC src/plugin/audio_plugin_au.mm)
@@ -199,10 +204,13 @@ if(_HKP_MP4_TO_WAV)
   target_link_libraries(${PROJECT_NAME} PRIVATE FDK-AAC::fdk-aac)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
+  target_link_libraries(${PROJECT_NAME} PUBLIC "-framework AppKit")
+endif()
+
 if(_HKP_AU_PLUGINS)
   target_link_libraries(${PROJECT_NAME} PUBLIC
     "-framework AVFAudio"
-    "-framework AppKit"
     "-framework CoreAudioKit"
     "-framework Foundation"
   )

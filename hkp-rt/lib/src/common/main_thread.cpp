@@ -1,4 +1,4 @@
-#include "./main_thread.h"
+#include "main_thread.h"
 
 #include <condition_variable>
 #include <memory>
@@ -6,6 +6,7 @@
 #include <utility>
 
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #endif
@@ -148,6 +149,14 @@ Blocked::Blocked()
 
 Blocked::~Blocked() = default;
 
+#endif
+
+// On macOS it is in main_thread_mac.mm.
+#if !defined(__APPLE__) || !TARGET_OS_OSX
+void serve(std::function<void()> body)
+{
+  body();
+}
 #endif
 
 } // namespace hkp::main_thread

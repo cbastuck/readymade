@@ -73,6 +73,7 @@ add_executable(hkp-rt-service-tests
   runtime_output_sink.test.cpp
   runtime_context.test.cpp
   link_socket.test.cpp
+  main_thread.test.cpp
   coordinator_links.test.cpp
   mounts.test.cpp
   secret_canary.test.cpp

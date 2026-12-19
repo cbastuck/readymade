@@ -11,7 +11,7 @@
 
 #include "app.h"
 #include "files.h"
-#include "plugin_ui_loop.h"
+#include "main_thread.h"
 #include "server.h"
 #include "standalone_config.h"
 
@@ -131,11 +131,12 @@ int main(int argc, char **argv)
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     server.stop();
-    hkp::plugin::stopMainUiLoop();
   });
   watcher.detach();
 
-  hkp::plugin::runMainUiLoop([&]() {
+  // The server runs beside the main thread, which stays free for the work that
+  // only it may do (main_thread.h). Stopping the server ends both.
+  hkp::main_thread::serve([&]() {
     server.start(config.externalHost, config.port, config.bind);
   });
   return 0;

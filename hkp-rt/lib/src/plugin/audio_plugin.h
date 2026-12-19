@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -204,18 +203,10 @@ nlohmann::json toJson(const ParameterInfo& param);
 std::optional<PluginInfo> pluginInfoFromJson(const nlohmann::json& j);
 std::optional<UiInputEvent> uiInputEventFromJson(const nlohmann::json& j);
 
-// On macOS standalone servers, runs the AppKit main run loop on thread 0 so
-// Audio Unit plugin editors can attach, render, and receive events while
-// `serverBody` runs on a worker thread. Call `stopMainUiLoop()` to exit.
-void runMainUiLoop(std::function<void()> serverBody);
-void stopMainUiLoop();
-
 namespace detail {
 #if HKP_AU_PLUGINS_ENABLED
 std::vector<PluginInfo> scanAudioUnits(bool instrumentsOnly);
 AudioPluginPtr loadAudioUnit(const PluginInfo& info, double sampleRate, int maxFrames, bool offline);
-void runMacMainUiLoop(std::function<void()> serverBody);
-void stopMacMainUiLoop();
 #endif
 } // namespace detail
 

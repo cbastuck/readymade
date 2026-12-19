@@ -10,8 +10,8 @@
 	<array>
 		<string>group.com.readymadeit.app</string>
 	</array>
-	<!-- Allow loading third-party Audio Unit plugins signed by other makers
-	     when the desktop app is signed with the hardened runtime. -->
+	<!-- Allow loading code at run time that others signed, which the hardened
+	     runtime refuses otherwise. -->
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 </dict>

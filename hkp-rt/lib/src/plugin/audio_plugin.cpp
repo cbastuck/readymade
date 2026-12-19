@@ -364,23 +364,4 @@ std::optional<UiInputEvent> uiInputEventFromJson(const nlohmann::json& j)
   return ev;
 }
 
-void runMainUiLoop(std::function<void()> serverBody)
-{
-#if HKP_AU_PLUGINS_ENABLED
-  detail::runMacMainUiLoop(std::move(serverBody));
-#else
-  if (serverBody)
-  {
-    serverBody();
-  }
-#endif
-}
-
-void stopMainUiLoop()
-{
-#if HKP_AU_PLUGINS_ENABLED
-  detail::stopMacMainUiLoop();
-#endif
-}
-
 } // namespace hkp::plugin

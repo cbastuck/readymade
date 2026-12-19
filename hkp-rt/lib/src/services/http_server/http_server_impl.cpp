@@ -3,7 +3,7 @@
 #include "./http_listener.h"
 #include "./http_session.h"
 
-#include "../../common/main_thread.h"
+#include "main_thread.h"
 
 namespace net = boost::asio;
 namespace beast = boost::beast;
@@ -27,9 +27,9 @@ constexpr std::size_t kHttpWorkerThreads = 4;
 
 void HttpServerImpl::joinThreads()
 {
-  // A request being answered may need the main thread — a plugin's editor does
-  // — which is where an app stops a service. It is let go rather than waited
-  // for, since it would be waiting for this.
+  // A request being answered may be waiting for the main thread, which is where
+  // an app stops a service. It is let go rather than waited for, since it would
+  // be waiting for this.
   main_thread::Blocked blocked;
   for (auto& t : m_threads)
   {

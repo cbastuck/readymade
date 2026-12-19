@@ -4,7 +4,7 @@
 
 #include "./audio_plugin.h"
 
-#include "../common/main_thread.h"
+#include "main_thread.h"
 
 #import <AVFAudio/AVFAudio.h>
 #import <AppKit/AppKit.h>
@@ -23,7 +23,6 @@
 #include <functional>
 #include <memory>
 #include <stdexcept>
-#include <thread>
 #include <vector>
 
 namespace hkp::plugin {
@@ -1124,55 +1123,6 @@ AudioPluginPtr loadAudioUnit(const PluginInfo& info, double sampleRate, int maxF
     }
     return std::make_shared<AudioUnitPlugin>(info, sampleRate, maxFrames, offline, unit);
   }
-}
-
-void runMacMainUiLoop(std::function<void()> serverBody)
-{
-  @autoreleasepool
-  {
-    [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    [NSApp finishLaunching];
-
-    std::thread serverThread([body = std::move(serverBody)]() {
-      if (body)
-      {
-        body();
-      }
-      stopMacMainUiLoop();
-    });
-
-    [NSApp run];
-
-    if (serverThread.joinable())
-    {
-      serverThread.join();
-    }
-  }
-}
-
-void stopMacMainUiLoop()
-{
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (NSApp)
-    {
-      [NSApp stop:nil];
-      // Post a no-op event so [NSApp run] wakes up immediately and returns.
-      NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                         location:NSZeroPoint
-                                    modifierFlags:0
-                                        timestamp:0
-                                     windowNumber:0
-                                          context:nil
-                                          subtype:0
-                                            data1:0
-                                            data2:0];
-      if (wake)
-      {
-        [NSApp postEvent:wake atStart:YES];
-      }
-    }
-  });
 }
 
 } // namespace detail

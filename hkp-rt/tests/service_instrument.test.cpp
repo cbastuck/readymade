@@ -4,15 +4,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "deadlock_watchdog.h"
 
 #include <boost/asio/connect.hpp>
 #include <boost/asio/io_context.hpp>
@@ -586,50 +585,16 @@ TEST_CASE("instrument exposes remote plugin UI frames, input injection, and para
 // The main thread and the endpoint's threads never wait on each other.
 //
 // An app embedding this runtime configures, reads and stops a board's services
-// on its main thread, and a plugin's editor can only be touched there. An
-// endpoint thread that waits for the main thread while the main thread waits
-// for it leaves the app frozen for good.
+// on its main thread, and some work can only be done there. An endpoint thread
+// that waits for the main thread while the main thread waits for it leaves the
+// app frozen for good (main_thread.h). The instrument stands for any
+// service with such work: its editor is touched on the main thread only.
 //
 // Catch2 runs a test on the main thread, so a test here stands for the app:
 // nothing serves the main queue unless the test does.
 // ──────────────────────────────────────────────────────────────────────────────
 
 namespace {
-
-// Ends the process when a test is still running after `seconds`. A main thread
-// that is deadlocked cannot be unwound, so there is no failing more gently.
-class DeadlockWatchdog
-{
-public:
-  explicit DeadlockWatchdog(const char* what, int seconds = 8)
-    : m_thread([this, what, seconds]() {
-        std::unique_lock<std::mutex> lock(m_mutex);
-        if (!m_cv.wait_for(lock, std::chrono::seconds(seconds), [this]() { return m_done; }))
-        {
-          std::fprintf(stderr, "DEADLOCK: %s\n", what);
-          std::fflush(stderr);
-          std::_Exit(1);
-        }
-      })
-  {
-  }
-
-  ~DeadlockWatchdog()
-  {
-    {
-      std::lock_guard<std::mutex> lock(m_mutex);
-      m_done = true;
-    }
-    m_cv.notify_all();
-    m_thread.join();
-  }
-
-private:
-  std::mutex m_mutex;
-  std::condition_variable m_cv;
-  bool m_done = false;
-  std::thread m_thread;
-};
 
 // Sends a request from a thread of its own and keeps the status it was answered
 // with: 0 until then, and -1 when the connection ended without an answer.
