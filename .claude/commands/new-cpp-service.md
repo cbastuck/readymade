@@ -33,6 +33,8 @@ Use `monitor.h` as the minimal reference. All services inherit from `hkp::Servic
 #include <service.h>
 #include <types/data.h>
 
+#include "../published.h"
+
 /**
  * Service Documentation
  * Service ID: <slug>
@@ -62,7 +64,10 @@ public:
     auto j = getJSONFromData(data);
     if (j)
     {
-      updateIfNeeded(m_myParam, (*j)["myParam"]);
+      m_settings.edit([&](Settings& next)
+      {
+        updateIfNeeded(next.myParam, (*j)["myParam"]);
+      });
     }
     return Service::configure(data);
   }
@@ -75,19 +80,24 @@ public:
   json getState() const override
   {
     return Service::mergeStateWith({
-      { "myParam", m_myParam }
+      { "myParam", m_settings.view()->myParam }
     });
   }
 
   Data process(Data data) override
   {
+    const auto settings = m_settings.view(); // one view for the whole call
     // transform data and return result
     // return Null() to stop pipeline propagation
     return data;
   }
 
 private:
-  std::string m_myParam;
+  struct Settings
+  {
+    std::string myParam;
+  };
+  Published<Settings> m_settings{*this, std::make_shared<Settings>()};
 };
 
 } // namespace hkp
@@ -97,6 +107,7 @@ private:
 
 - `static std::string serviceId()` is required by the `Registry::TypeList` machinery — it must be a static method returning the string ID.
 - `configure()` must call `Service::configure(data)` and return its result — this handles bypass state and notifications.
+- A board is edited while it runs: `configure()` and `getState()` are called on one thread while `process()` is running on another. What `process()` reads of the configuration goes into one `Settings` struct held in a `Published` (`hkp-rt/lib/src/published.h`), never into plain members. What `process()` writes and `getState()` reports needs an atomic or a mutex.
 - `getState()` must call `Service::mergeStateWith({...})` so that base fields (bypass, instanceId, etc.) are always included.
 - `process()` returning `Null()` stops pipeline propagation; returning `data` passes it through.
 - `updateIfNeeded(m_field, (*j)["key"])` is the idiomatic pattern — it only updates if the JSON key is present and the value differs, and returns `true` when updated.

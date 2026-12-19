@@ -2,14 +2,19 @@
 
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 #include <algorithm>
 #include <types/types.h>
 #include <service.h>
 #include <types/data.h>
 #include "../common/inja.h"
 #include "../common/expression.h"
+#include "../published.h"
 
 /**
  * Service Documentation
@@ -61,6 +66,30 @@ class Map : public Service
     using std::runtime_error::runtime_error;
   };
 
+  // A template and what its terms parse to, made when it is set and only read
+  // from then on: runs may be mapping with it on several threads.
+  struct Template
+  {
+    json node = json::object();
+    std::map<std::string, expression::Expression> expressions; // by source
+    std::string error; // the first term that does not parse, named
+  };
+
+  struct Settings
+  {
+    std::shared_ptr<const Template> mapping = std::make_shared<const Template>();
+    std::string mode = "replace";
+    std::string arrayMode = "array";
+    bool sensingMode = false;
+  };
+
+  // One pass: what it maps with, and what it found empty.
+  struct Pass
+  {
+    const Settings& settings;
+    std::vector<std::string> warnings;
+  };
+
 public:
   static std::string serviceId() { return "map"; }
   static std::string version() { return "v1"; }
@@ -80,39 +109,61 @@ public:
     auto buf = getJSONFromData(data);
     if (buf)
     {
+      // Said once all of it is in place.
+      std::vector<json> changes;
+      std::shared_ptr<const Template> mapping;
       if (buf->contains("template"))
       {
-        updateTemplate((*buf)["template"]);
+        mapping = makeTemplate((*buf)["template"]);
+        changes.push_back(json{{"template", mapping->node}});
       }
 
-      if (buf->contains("mode") && (*buf)["mode"].is_string())
+      m_settings.edit([&](Settings& next)
       {
-        const std::string mode = (*buf)["mode"].get<std::string>();
-        if (mode == "replace" || mode == "add" || mode == "overwrite")
+        if (mapping)
         {
-          m_mode = mode;
-          sendNotification(json{{"mode", m_mode}});
+          next.mapping = mapping;
         }
-        else
-        {
-          std::cerr << "Map service: invalid mode '" << mode << "', keeping '"
-                    << m_mode << "'" << std::endl;
-        }
-      }
 
-      if (buf->contains("arrayMode") && (*buf)["arrayMode"].is_string())
-      {
-        const std::string arrayMode = (*buf)["arrayMode"].get<std::string>();
-        if (arrayMode == "array" || arrayMode == "single")
+        if (buf->contains("mode") && (*buf)["mode"].is_string())
         {
-          m_arrayMode = arrayMode;
-          sendNotification(json{{"arrayMode", m_arrayMode}});
+          const std::string mode = (*buf)["mode"].get<std::string>();
+          if (mode == "replace" || mode == "add" || mode == "overwrite")
+          {
+            next.mode = mode;
+            changes.push_back(json{{"mode", mode}});
+          }
+          else
+          {
+            std::cerr << "Map service: invalid mode '" << mode << "', keeping '"
+                      << next.mode << "'" << std::endl;
+          }
         }
-      }
 
-      if (buf->contains("sensingMode") && (*buf)["sensingMode"].is_boolean())
+        if (buf->contains("arrayMode") && (*buf)["arrayMode"].is_string())
+        {
+          const std::string arrayMode = (*buf)["arrayMode"].get<std::string>();
+          if (arrayMode == "array" || arrayMode == "single")
+          {
+            next.arrayMode = arrayMode;
+            changes.push_back(json{{"arrayMode", arrayMode}});
+          }
+        }
+
+        if (buf->contains("sensingMode") && (*buf)["sensingMode"].is_boolean())
+        {
+          next.sensingMode = (*buf)["sensingMode"].get<bool>();
+          changes.push_back(json{{"sensingMode", next.sensingMode}});
+        }
+      });
+
+      for (const auto& change : changes)
       {
-        updateSensingMode((*buf)["sensingMode"].get<bool>());
+        sendNotification(change);
+      }
+      if (mapping)
+      {
+        report(mapping->error, {});
       }
 
       if (buf->contains("command") && (*buf)["command"].is_object())
@@ -126,12 +177,14 @@ public:
 
   json getState() const override
   {
+    const auto settings = m_settings.view();
     json state{
-      { "template", m_template },
-      { "mode", m_mode },
-      { "arrayMode", m_arrayMode },
-      { "sensingMode", m_sensingMode }
+      { "template", settings->mapping->node },
+      { "mode", settings->mode },
+      { "arrayMode", settings->arrayMode },
+      { "sensingMode", settings->sensingMode }
     };
+    std::lock_guard<std::mutex> lock(m_reporting);
     if (!m_reportedError.empty())
     {
       state["error"] = m_reportedError;
@@ -156,32 +209,30 @@ public:
 
     // Sensing derives a template from the data that arrives and hands the flow
     // no result — the next input is the first one that is mapped.
-    if (m_sensingMode)
+    const bool sensing = m_settings.view()->sensingMode;
+    if (sensing && learnFrom(*inputJson))
     {
-      json learned = json::object();
-      flattenInto(*inputJson, "", learned);
-      updateTemplate(sensed(learned));
-      updateSensingMode(false);
       return Null();
     }
 
-    m_passWarnings.clear();
+    const auto settings = m_settings.view();
+    Pass pass{*settings, {}};
     try
     {
       json result;
-      if (m_arrayMode != "single" && inputJson->is_array())
+      if (settings->arrayMode != "single" && inputJson->is_array())
       {
         result = json::array();
         for (const auto& item : *inputJson)
         {
-          result.push_back(mapOne(item));
+          result.push_back(mapOne(item, pass));
         }
       }
       else
       {
-        result = mapOne(*inputJson);
+        result = mapOne(*inputJson, pass);
       }
-      report("", m_passWarnings);
+      report("", pass.warnings);
       if (result.is_null())
       {
         return Null(); // a lone "=" that is null has nothing to pass on
@@ -190,7 +241,7 @@ public:
     }
     catch (const TermError& e)
     {
-      report(e.what(), m_passWarnings);
+      report(e.what(), pass.warnings);
       log(LogLevel::Error, "service.failed", json{{"message", e.what()}});
       return Null();
     }
@@ -207,10 +258,11 @@ public:
   }
 
 private:
-  json mapOne(const json& inputData)
+  static json mapOne(const json& inputData, Pass& pass)
   {
-    const json mapped = processTemplate(m_template, inputData, "");
-    return isLoneTerm(m_template) ? mapped : mergeWithInput(mapped, inputData);
+    const json& node = pass.settings.mapping->node;
+    const json mapped = processTemplate(node, inputData, "", pass);
+    return isLoneTerm(node) ? mapped : mergeWithInput(mapped, inputData, pass.settings.mode);
   }
 
   // An object of a lone "=" key, which stands for its term's value.
@@ -235,28 +287,35 @@ private:
   // Notifies what a pass or a template said about itself, when it changed.
   void report(const std::string& error, const std::vector<std::string>& warnings)
   {
-    if (error != m_reportedError)
+    bool errorChanged = false;
+    bool warningsChanged = false;
+    {
+      std::lock_guard<std::mutex> lock(m_reporting);
+      errorChanged = error != m_reportedError;
+      warningsChanged = warnings != m_reportedWarnings;
+      m_reportedError = error;
+      m_reportedWarnings = warnings;
+    }
+    if (errorChanged)
     {
       sendNotification(json{{"error", error}});
     }
-    if (warnings != m_reportedWarnings)
+    if (warningsChanged)
     {
       sendNotification(json{{"warnings", warnings}});
     }
-    m_reportedError = error;
-    m_reportedWarnings = warnings;
   }
 
   // Merging only applies when both sides are objects; a template that produced
   // an array or a scalar replaces the input whatever the mode.
-  json mergeWithInput(const json& mapped, const json& inputData) const
+  static json mergeWithInput(const json& mapped, const json& inputData, const std::string& mode)
   {
-    if (m_mode == "replace" || !mapped.is_object() || !inputData.is_object())
+    if (mode == "replace" || !mapped.is_object() || !inputData.is_object())
     {
       return mapped;
     }
 
-    if (m_mode == "overwrite") // template wins
+    if (mode == "overwrite") // template wins
     {
       json result = inputData;
       result.update(mapped);
@@ -268,14 +327,15 @@ private:
     return result;
   }
 
-  json processTemplate(const json& templateNode, const json& inputData, const std::string& label)
+  static json processTemplate(const json& templateNode, const json& inputData, const std::string& label,
+                              Pass& pass)
   {
     if (templateNode.is_object())
     {
       // A lone "=" key maps to a scalar rather than to an object.
       if (isLoneTerm(templateNode))
       {
-        return processDynamicValue(templateNode["="], inputData, pathIn(label, ""));
+        return processDynamicValue(templateNode["="], inputData, pathIn(label, ""), pass);
       }
 
       json result = json::object();
@@ -289,8 +349,8 @@ private:
         // name as well as the value.
         const std::string processedKey = processInjaTemplate(name, inputData);
         const json processedValue = dynamic
-          ? processDynamicValue(value, inputData, pathIn(label, name))
-          : processValue(value, inputData, pathIn(label, name));
+          ? processDynamicValue(value, inputData, pathIn(label, name), pass)
+          : processValue(value, inputData, pathIn(label, name), pass);
 
         if (processedKey.find('.') != std::string::npos)
         {
@@ -309,7 +369,7 @@ private:
       json result = json::array();
       for (size_t i = 0; i < templateNode.size(); ++i)
       {
-        result.push_back(processValue(templateNode[i], inputData, pathIn(label, std::to_string(i))));
+        result.push_back(processValue(templateNode[i], inputData, pathIn(label, std::to_string(i)), pass));
       }
       return result;
     }
@@ -324,19 +384,19 @@ private:
     }
   }
 
-  json processValue(const json& value, const json& inputData, const std::string& label)
+  static json processValue(const json& value, const json& inputData, const std::string& label, Pass& pass)
   {
     if (value.is_object())
     {
       // Process recursively as a nested object
-      return processTemplate(value, inputData, label);
+      return processTemplate(value, inputData, label, pass);
     }
     else if (value.is_array())
     {
       json result = json::array();
       for (size_t i = 0; i < value.size(); ++i)
       {
-        result.push_back(processValue(value[i], inputData, pathIn(label, std::to_string(i))));
+        result.push_back(processValue(value[i], inputData, pathIn(label, std::to_string(i)), pass));
       }
       return result;
     }
@@ -373,17 +433,18 @@ private:
   // meaning; everything else is an expression over `params`. A failure is
   // named by `label`, where the term sits in the template; an empty value whose
   // reads found nothing is a warning.
-  json processDynamicValue(const json& value, const json& inputData, const std::string& label)
+  static json processDynamicValue(const json& value, const json& inputData, const std::string& label,
+                                  Pass& pass)
   {
     if (!value.is_string())
     {
-      return processValue(value, inputData, label);
+      return processValue(value, inputData, label, pass);
     }
 
     const std::string& source = value.get_ref<const std::string&>();
     if (isInjaTemplate(source))
     {
-      return processValue(value, inputData, label);
+      return processValue(value, inputData, label, pass);
     }
 
     std::vector<std::string> missing;
@@ -393,7 +454,12 @@ private:
     json result;
     try
     {
-      result = compile(source).evaluate(inputData, &onMissing);
+      const auto& parsed = pass.settings.mapping->expressions;
+      const auto it = parsed.find(source);
+      // One that is not there did not parse, and says so again.
+      result = it != parsed.end()
+        ? it->second.evaluate(inputData, &onMissing)
+        : expression::Expression::parse(source).evaluate(inputData, &onMissing);
     }
     catch (const expression::ParseError& e)
     {
@@ -412,9 +478,9 @@ private:
         paths += (paths.empty() ? "" : ", ") + path;
       }
       const std::string warning = label + ": " + paths + " not found";
-      if (std::find(m_passWarnings.begin(), m_passWarnings.end(), warning) == m_passWarnings.end())
+      if (std::find(pass.warnings.begin(), pass.warnings.end(), warning) == pass.warnings.end())
       {
-        m_passWarnings.push_back(warning);
+        pass.warnings.push_back(warning);
       }
     }
     return result;
@@ -425,81 +491,91 @@ private:
     return "invalid expression '" + source + "': " + e.what();
   }
 
-  // The first term in a template that does not parse, named — said as soon as
-  // the template is configured rather than on the first pass.
-  static std::string firstParseError(const json& node, const std::string& label)
+  // An empty template is a valid one - in replace mode it maps to an empty
+  // object, in the merge modes it passes the input through. Null is stored as
+  // an empty object so the state the mapping UI edits is always an object.
+  static std::shared_ptr<const Template> makeTemplate(const json& node)
+  {
+    auto made = std::make_shared<Template>();
+    if (!node.is_null())
+    {
+      made->node = node;
+    }
+    parseTerms(made->node, "", *made);
+    return made;
+  }
+
+  // Parses every term of a template, once per distinct source. The first that
+  // does not parse is the template's error: said as soon as it is configured
+  // rather than on the first pass.
+  static void parseTerms(const json& node, const std::string& label, Template& made)
   {
     if (node.is_array())
     {
       for (size_t i = 0; i < node.size(); ++i)
       {
-        const std::string error = firstParseError(node[i], pathIn(label, std::to_string(i)));
-        if (!error.empty())
-        {
-          return error;
-        }
+        parseTerms(node[i], pathIn(label, std::to_string(i)), made);
       }
-      return "";
+      return;
     }
     if (!node.is_object())
     {
-      return "";
+      return;
     }
     for (const auto& [key, value] : node.items())
     {
       const bool dynamic = !key.empty() && key.back() == '=';
       const std::string name = dynamic ? key.substr(0, key.size() - 1) : key;
       const std::string where = pathIn(label, name);
-      if (dynamic && value.is_string() && !isInjaTemplate(value.get<std::string>()))
+      if (!dynamic || !value.is_string() || isInjaTemplate(value.get_ref<const std::string&>()))
       {
-        try
+        parseTerms(value, where, made);
+        continue;
+      }
+      const std::string& source = value.get_ref<const std::string&>();
+      try
+      {
+        if (!made.expressions.contains(source))
         {
-          expression::Expression::parse(value.get<std::string>());
-        }
-        catch (const expression::ParseError& e)
-        {
-          return where + ": " + invalidExpression(value.get<std::string>(), e);
+          made.expressions.emplace(source, expression::Expression::parse(source));
         }
       }
-      else
+      catch (const expression::ParseError& e)
       {
-        const std::string error = firstParseError(value, where);
-        if (!error.empty())
+        if (made.error.empty())
         {
-          return error;
+          made.error = where + ": " + invalidExpression(source, e);
         }
       }
     }
-    return "";
   }
 
-  // Expressions are parsed once per distinct source and reused across inputs.
-  // A source that does not parse throws here, which fails the pass.
-  const expression::Expression& compile(const std::string& source)
+  // Makes the shape of an input the template, and ends sensing. False when
+  // another run was first, or sensing was switched off: the input is then one
+  // to map.
+  bool learnFrom(const json& input)
   {
-    auto it = m_expressions.find(source);
-    if (it == m_expressions.end())
+    json learned = json::object();
+    flattenInto(input, "", learned);
+    const auto mapping = makeTemplate(sensed(learned));
+    bool sensing = false;
+    m_settings.edit([&](Settings& next)
     {
-      it = m_expressions.emplace(source, expression::Expression::parse(source)).first;
+      sensing = next.sensingMode;
+      if (sensing)
+      {
+        next.mapping = mapping;
+        next.sensingMode = false;
+      }
+    });
+    if (!sensing)
+    {
+      return false;
     }
-    return it->second;
-  }
-
-  // An empty template is a valid one - in replace mode it maps to an empty
-  // object, in the merge modes it passes the input through. Null is stored as
-  // an empty object so the state the mapping UI edits is always an object.
-  void updateTemplate(const json& templateNode)
-  {
-    m_template = templateNode.is_null() ? json::object() : templateNode;
-    m_expressions.clear();
-    sendNotification(json{{"template", m_template}});
-    report(firstParseError(m_template, ""), {});
-  }
-
-  void updateSensingMode(bool isActive)
-  {
-    m_sensingMode = isActive;
-    sendNotification(json{{"sensingMode", m_sensingMode}});
+    sendNotification(json{{"template", mapping->node}});
+    report(mapping->error, {});
+    sendNotification(json{{"sensingMode", false}});
+    return true;
   }
 
   void runCommand(const json& command)
@@ -626,14 +702,10 @@ private:
   }
 
 private:
-  json m_template = json::object();
-  std::string m_mode = "replace";
-  std::string m_arrayMode = "array";
-  bool m_sensingMode = false;
-  std::map<std::string, expression::Expression> m_expressions;
-  // What the current pass found empty, and what was last notified about the
-  // template, so only a change is.
-  std::vector<std::string> m_passWarnings;
+  Published<Settings> m_settings{*this, std::make_shared<Settings>()};
+  // What was last notified about the template, so only a change is. Written by
+  // every pass, and read for the state.
+  mutable std::mutex m_reporting;
   std::string m_reportedError;
   std::vector<std::string> m_reportedWarnings;
 };

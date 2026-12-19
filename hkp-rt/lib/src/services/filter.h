@@ -9,6 +9,8 @@
 #include <service.h>
 #include <types/data.h>
 
+#include "../published.h"
+
 /**
  * Service Documentation
  * Service ID: filter
@@ -30,8 +32,6 @@ public:
 
   Filter(const std::string& instanceId)
      : Service(instanceId, serviceId())
-     , m_isOpen(false)
-     , m_mode("AND")
   { 
   }
 
@@ -45,50 +45,56 @@ public:
     auto buf = getJSONFromData(data);
     if (buf)
     {
-      updateIfNeeded(m_isOpen, (*buf)["open"]);
-      
-      if (buf->contains("template"))
+      m_settings.edit([&](Settings& next)
       {
-        m_template = (*buf)["template"];
-      }
-      
-      if (buf->contains("mode"))
-      {
-        std::string mode = (*buf)["mode"];
-        std::transform(mode.begin(), mode.end(), mode.begin(), ::toupper);
-        if (mode == "AND" || mode == "OR")
+        updateIfNeeded(next.isOpen, (*buf)["open"]);
+
+        if (buf->contains("template"))
         {
-          m_mode = mode;
+          next.templateData = (*buf)["template"];
         }
-        else
+
+        if (buf->contains("mode"))
         {
-          std::cerr << "Filter service: invalid mode '" << mode << "', using AND" << std::endl;
-          m_mode = "AND";
+          std::string mode = (*buf)["mode"];
+          std::transform(mode.begin(), mode.end(), mode.begin(), ::toupper);
+          if (mode == "AND" || mode == "OR")
+          {
+            next.mode = mode;
+          }
+          else
+          {
+            std::cerr << "Filter service: invalid mode '" << mode << "', using AND" << std::endl;
+            next.mode = "AND";
+          }
         }
-      }
+      });
     };
     return Service::configure(data);
   }
 
   json getState() const override
   {
+    const auto settings = m_settings.view();
     return Service::mergeStateWith(json{
-      { "open", m_isOpen },
-      { "template", m_template },
-      { "mode", m_mode }
+      { "open", settings->isOpen },
+      { "template", settings->templateData },
+      { "mode", settings->mode }
     });
   }
 
   Data process(Data data) override
   {
+    const auto settings = m_settings.view();
+
     // If filter is not open, block
-    if (!m_isOpen)
+    if (!settings->isOpen)
     {
       return Null();
     }
     
     // If no template is configured, pass through (backward compatible)
-    if (m_template.is_null())
+    if (settings->templateData.is_null())
     {
       return data;
     }
@@ -102,7 +108,7 @@ public:
     }
     
     // Apply template matching, send an early return if it does not match
-    if (!matchesTemplate(*inputJson, m_template))
+    if (!matchesTemplate(*inputJson, settings->templateData, settings->mode))
     {
       return makeEarlyReturn(data);
     }
@@ -110,7 +116,7 @@ public:
   }
 
 private:
-  bool matchesTemplate(const json& inputData, const json& templateData)
+  bool matchesTemplate(const json& inputData, const json& templateData, const std::string& mode)
   {
     // If template is not an object, we can't match properties
     if (!templateData.is_object())
@@ -130,7 +136,7 @@ private:
       if (!inputData.contains(key))
       {
         // Property missing in input
-        if (m_mode == "AND")
+        if (mode == "AND")
         {
           return false; // AND mode: all must match
         }
@@ -143,7 +149,7 @@ private:
       if (valuesMatch(inputValue, templateValue))
       {
         matchCount++;
-        if (m_mode == "OR")
+        if (mode == "OR")
         {
           return true; // OR mode: at least one match is enough
         }
@@ -151,7 +157,7 @@ private:
       else
       {
         // Values don't match
-        if (m_mode == "AND")
+        if (mode == "AND")
         {
           return false; // AND mode: all must match
         }
@@ -160,7 +166,7 @@ private:
     
     // For AND mode: all checks must have matched
     // For OR mode: at least one must have matched
-    if (m_mode == "AND")
+    if (mode == "AND")
     {
       return matchCount == totalChecks;
     }
@@ -200,9 +206,13 @@ private:
   }
 
 private:
-  bool m_isOpen;
-  json m_template;
-  std::string m_mode;
+  struct Settings
+  {
+    bool isOpen = false;
+    json templateData;
+    std::string mode = "AND";
+  };
+  Published<Settings> m_settings{*this, std::make_shared<Settings>()};
 };
 
 }

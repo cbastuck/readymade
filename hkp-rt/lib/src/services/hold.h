@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <memory>
 #include <string>
 
 #include <types/types.h>
@@ -9,6 +11,7 @@
 // For the host's slots(): Service forward-declares RuntimeHost, and reaching a
 // member of it needs the definition.
 #include "../runtime_host.h"
+#include "../published.h"
 
 /**
  * Service Documentation
@@ -67,93 +70,117 @@ public:
     auto j = getJSONFromData(data);
     if (j)
     {
-      if (j->contains("property") && (*j)["property"].is_string())
-      {
-        const std::string property = (*j)["property"].get<std::string>();
-        if (property != m_property)
-        {
-          // What is held belongs to the property it was written for.
-          forget();
-        }
-        m_property = property;
-      }
-
-      if (j->contains("slot") && (*j)["slot"].is_string())
-      {
-        const std::string slot = (*j)["slot"].get<std::string>();
-        if (slot != m_slot)
-        {
-          // A slot is an address, and what was held belongs to the old one —
-          // but it belongs to whoever else is still reading it, so only this
-          // service's own cell is cleared, never the host's.
-          m_own = Data();
-          m_readCount = 0;
-          m_writeCount = 0;
-        }
-        m_slot = slot;
-      }
-
-      if (j->contains("op") && (*j)["op"].is_string())
-      {
-        const std::string op = (*j)["op"].get<std::string>();
-        if (op == "read" || op == "write")
-        {
-          m_op = op;
-        }
-      }
-
-      if (j->contains("action") && (*j)["action"] == "clear")
-      {
-        forget();
-      }
+      m_settings.edit([&](Settings& next) { change(next, *j); });
     }
 
-    sendNotification(holdState());
+    sendNotification(holdState(*m_settings.view()));
     return Service::configure(data);
   }
 
   json getState() const override
   {
-    return Service::mergeStateWith(holdState());
+    return Service::mergeStateWith(holdState(*m_settings.view()));
   }
 
   // Bypass is handled by Service::startProcess, which passes the input straight
   // through without calling this at all.
   Data process(Data data) override
   {
-    if (!m_slot.empty())
+    const auto settings = m_settings.view();
+    if (!settings->slot.empty())
     {
-      return useSlot(data);
+      return useSlot(*settings, data);
     }
 
     // Nothing named is nothing to hold: an unconfigured Hold is a wire.
-    if (m_property.empty())
+    if (settings->property.empty())
     {
       return data;
     }
 
-    if (const auto incoming = carriedValue(data); !incoming.is_null())
+    if (const auto incoming = carriedValue(*settings, data); !incoming.is_null())
     {
-      write(Data(incoming));
-      ++m_writeCount;
+      write(*settings, Data(incoming));
+      ++settings->cell->writeCount;
     }
     else
     {
-      ++m_readCount;
+      ++settings->cell->readCount;
     }
 
-    sendNotification(holdState());
+    sendNotification(holdState(*settings));
 
-    const auto held = getJSONFromData(read());
+    const auto held = getJSONFromData(read(*settings));
     if (!held || held->is_null())
     {
       return Null();
     }
 
-    return Data(json{ { m_property, *held } });
+    return Data(json{ { settings->property, *held } });
   }
 
 private:
+  // What is held, and how often each side has called for it.
+  struct Cell
+  {
+    // What is held when no slot names somewhere else to hold it. A store of
+    // one, under no name, for what it takes care of between threads.
+    SlotStore own;
+    std::atomic<int> readCount{0};
+    std::atomic<int> writeCount{0};
+  };
+
+  struct Settings
+  {
+    std::string property;
+    std::string slot;
+    std::string op = "read";
+    // Goes with what it was written for: a run still under the settings before
+    // an edit writes into the cell of those, not into this one's.
+    std::shared_ptr<Cell> cell = std::make_shared<Cell>();
+  };
+
+  void change(Settings& next, const json& config)
+  {
+    if (config.contains("property") && config["property"].is_string())
+    {
+      const std::string property = config["property"].get<std::string>();
+      if (property != next.property)
+      {
+        // What is held belongs to the property it was written for.
+        forget(next);
+      }
+      next.property = property;
+    }
+
+    if (config.contains("slot") && config["slot"].is_string())
+    {
+      const std::string slot = config["slot"].get<std::string>();
+      if (slot != next.slot)
+      {
+        // A slot is an address, and what was held belongs to the old one —
+        // but it belongs to whoever else is still reading it, so only this
+        // service's own cell is cleared, never the host's.
+        next.cell = std::make_shared<Cell>();
+      }
+      next.slot = slot;
+    }
+
+    if (config.contains("op") && config["op"].is_string())
+    {
+      const std::string op = config["op"].get<std::string>();
+      if (op == "read" || op == "write")
+      {
+        next.op = op;
+      }
+    }
+
+    if (config.contains("action") && config["action"] == "clear")
+    {
+      forget(next);
+    }
+  }
+
   /**
    * A call on a Hold whose role is declared rather than inferred.
    *
@@ -162,19 +189,19 @@ private:
    * it can be the whole of what a pipeline answers with. Neither looks at the
    * value, which is what lets a slot hold what a property never could.
    */
-  Data useSlot(Data data)
+  Data useSlot(const Settings& settings, Data data)
   {
-    if (m_op == "write")
+    if (settings.op == "write")
     {
-      write(data);
-      ++m_writeCount;
-      sendNotification(holdState());
+      write(settings, data);
+      ++settings.cell->writeCount;
+      sendNotification(holdState(settings));
       return data;
     }
 
-    ++m_readCount;
-    sendNotification(holdState());
-    const auto held = read();
+    ++settings.cell->readCount;
+    sendNotification(holdState(settings));
+    const auto held = read(settings);
     // Nothing held is nothing to pass on, the same as everywhere else — a
     // consumer that arrives before the producer has run stops here.
     if (isUndefined(held))
@@ -185,27 +212,23 @@ private:
   }
 
   /** What is held, from wherever this Hold holds it. */
-  Data read() const
+  Data read(const Settings& settings) const
   {
-    if (m_slot.empty())
-    {
-      return m_own;
-    }
-    auto* host = parentHost();
-    return host ? host->slots().get(m_slot) : m_own;
+    auto* host = settings.slot.empty() ? nullptr : parentHost();
+    return host ? host->slots().get(settings.slot) : settings.cell->own.get("");
   }
 
-  void write(Data value)
+  void write(const Settings& settings, Data value)
   {
-    auto* host = m_slot.empty() ? nullptr : parentHost();
+    auto* host = settings.slot.empty() ? nullptr : parentHost();
     if (host)
     {
-      host->slots().set(m_slot, std::move(value));
+      host->slots().set(settings.slot, std::move(value));
       return;
     }
     // No store to share through — a Hold outside any host that provides one
     // still holds, for itself alone, rather than dropping what it was given.
-    m_own = std::move(value);
+    settings.cell->own.set("", std::move(value));
   }
 
   /**
@@ -214,14 +237,14 @@ private:
    * indistinguishable from an absent one on purpose: neither is something to
    * hold.
    */
-  json carriedValue(const Data& data) const
+  static json carriedValue(const Settings& settings, const Data& data)
   {
     const auto inputJson = getJSONFromData(data);
-    if (!inputJson || !inputJson->is_object() || !inputJson->contains(m_property))
+    if (!inputJson || !inputJson->is_object() || !inputJson->contains(settings.property))
     {
       return json();
     }
-    return (*inputJson)[m_property];
+    return (*inputJson)[settings.property];
   }
 
   /**
@@ -229,31 +252,29 @@ private:
    * often each side has called for what is held now, and left running across a
    * clear they would describe a value that is gone.
    */
-  void forget()
+  void forget(Settings& next)
   {
-    m_own = Data();
-    if (!m_slot.empty())
+    next.cell = std::make_shared<Cell>();
+    if (!next.slot.empty())
     {
       if (auto* host = parentHost())
       {
-        host->slots().set(m_slot, Data());
+        host->slots().set(next.slot, Data());
       }
     }
-    m_readCount = 0;
-    m_writeCount = 0;
   }
 
-  json holdState() const
+  json holdState(const Settings& settings) const
   {
     // Only the arrangement in use is reported. A state property a service does
     // not act on is one a board keeps and a reader has to discount, and an
     // omitted one is erased from the board the next time it is saved.
-    json state = m_slot.empty()
-      ? json{ { "property", m_property } }
-      : json{ { "slot", m_slot }, { "op", m_op } };
-    state["held"] = reportable(read());
-    state["readCount"] = m_readCount;
-    state["writeCount"] = m_writeCount;
+    json state = settings.slot.empty()
+      ? json{ { "property", settings.property } }
+      : json{ { "slot", settings.slot }, { "op", settings.op } };
+    state["held"] = reportable(read(settings));
+    state["readCount"] = settings.cell->readCount.load();
+    state["writeCount"] = settings.cell->writeCount.load();
     return state;
   }
 
@@ -292,13 +313,7 @@ private:
   // Beyond this, what is held is described rather than sent.
   static constexpr size_t kReportableLimit = 2048;
 
-  std::string m_property;
-  std::string m_slot;
-  std::string m_op = "read";
-  // What is held when no slot names somewhere else to hold it.
-  Data m_own;
-  int m_readCount = 0;
-  int m_writeCount = 0;
+  Published<Settings> m_settings{*this, std::make_shared<Settings>()};
 };
 
 }

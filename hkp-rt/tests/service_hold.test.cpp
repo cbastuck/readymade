@@ -45,12 +45,16 @@ const json kRequest = json{
   { "meta", json{ { "method", "GET" }, { "path", "/" } } }
 };
 
-Hold makeHold(const std::string& property)
+// Configured where it is made: a Hold is neither copied nor moved.
+struct PropertyHold : Hold
 {
-  Hold hold("hold-1");
-  hold.configure(json{ { "property", property } });
-  return hold;
-}
+  explicit PropertyHold(const std::string& property) : Hold("hold-1")
+  {
+    configure(json{ { "property", property } });
+  }
+};
+
+PropertyHold makeHold(const std::string& property) { return PropertyHold(property); }
 
 json stateOf(const Hold& hold)
 {

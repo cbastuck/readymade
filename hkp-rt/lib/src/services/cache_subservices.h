@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <vector>
 
@@ -11,6 +12,7 @@
 #include <service.h>
 #include <types/data.h>
 
+#include "./cache_settings.h"
 #include "./sha256_openssl.h"
 #include "../common/inja.h"
 #include "../published.h"
@@ -51,19 +53,7 @@ public:
     auto buf = getJSONFromData(data);
     if (buf)
     {
-      updateIfNeeded(m_key, (*buf)["key"]);
-      updateIfNeeded(m_outputKey, (*buf)["outputKey"]);
-      updateIfNeeded(m_persistRoot, (*buf)["persistRoot"]);
-      updateIfNeeded(m_persistMode, (*buf)["persistMode"]);
-      updateIfNeeded(m_filenameTemplate, (*buf)["filenameTemplate"]);
-      if (updateIfNeeded(m_cacheDuration, (*buf)["cacheDuration"]))
-      {
-        m_maxAge = parseCacheDuration(m_cacheDuration);
-      }
-      if (updateIfNeeded(m_excluded, (*buf)["excluded"]))
-      {
-        updateExcludedRegex();
-      }
+      m_settings.edit([&](CacheSettings& next) { next.update(*buf); });
 
       if (buf->contains("pipeline") && (*buf)["pipeline"].is_array())
       {
@@ -139,16 +129,9 @@ public:
       }
     }
 
-    return Service::mergeStateWith(json{
-      {"key", m_key},
-      {"outputKey", m_outputKey},
-      {"persistRoot", m_persistRoot},
-      {"persistMode", m_persistMode},
-      {"filenameTemplate", m_filenameTemplate},
-      {"cacheDuration", m_cacheDuration},
-      {"excluded", m_excluded},
-      {"pipeline", pipeline}
-    });
+    auto state = m_settings.view()->state();
+    state["pipeline"] = std::move(pipeline);
+    return Service::mergeStateWith(state);
   }
 
   Data process(Data data) override
@@ -159,13 +142,16 @@ public:
       return Null();
     }
 
-    auto key = getProperty<std::string>(*j, m_key);
+    // One view for the whole run, which may go on through the services after
+    // this one before it stores what they answered.
+    const auto settings = m_settings.view();
+    auto key = getProperty<std::string>(*j, settings->key);
     if (!key)
     {
       return data;
     }
 
-    for (const auto& re : m_excludedRegex)
+    for (const auto& re : settings->excludedRegex)
     {
       if (std::regex_search(*key, re))
       {
@@ -174,7 +160,7 @@ public:
     }
 
     bool forcedUpdate = false;
-    auto maxAge = m_maxAge;
+    auto maxAge = settings->maxAge;
     auto cacheOptions = getProperty<json>(*j, "cacheOptions");
     bool noCache = false;
     if (cacheOptions)
@@ -192,24 +178,24 @@ public:
           auto maxAgeOverride = getProperty<std::string>(*cacheOptions, "value");
           if (maxAgeOverride)
           {
-            maxAge = parseCacheDuration(*maxAgeOverride);
+            maxAge = CacheSettings::parseDuration(*maxAgeOverride);
           }
         }
       }
     }
 
-    const auto persistFolder = persistRoot();
-    if (m_persistMode == "filename" && persistFolder && !forcedUpdate)
+    const auto persistFolder = persistRoot(*settings);
+    if (settings->persistMode == "filename" && persistFolder && !forcedUpdate)
     {
       const std::filesystem::path inPath(*key);
       std::string lookupName;
-      if (!m_filenameTemplate.empty())
+      if (!settings->filenameTemplate.empty())
       {
         json ctx = *j;
         ctx["filename"] = inPath.filename().string();
         ctx["stem"] = inPath.stem().string();
         ctx["extension"] = inPath.extension().string();
-        lookupName = processInjaTemplate(m_filenameTemplate, ctx);
+        lookupName = processInjaTemplate(settings->filenameTemplate, ctx);
       }
       else
       {
@@ -225,7 +211,7 @@ public:
       }
       if (files::exists(*candidate))
       {
-        return makeEarlyReturn(Data(json{{m_outputKey, candidate->string()}}));
+        return makeEarlyReturn(Data(json{{settings->outputKey, candidate->string()}}));
       }
 
       auto missValue = processOnMiss(data);
@@ -269,7 +255,7 @@ public:
       }
       if (!isNull(missValue) && files::exists(*candidate))
       {
-        return makeEarlyReturn(Data(json{{m_outputKey, candidate->string()}}));
+        return makeEarlyReturn(Data(json{{settings->outputKey, candidate->string()}}));
       }
       return makeEarlyReturn(missValue);
     }
@@ -336,14 +322,14 @@ private:
   // unset or outside them, and the cache then keeps to memory. Resolved on
   // every input, since the folders may change while it runs; a refusal is
   // logged once, not once per input.
-  std::optional<files::Path> persistRoot() const
+  std::optional<files::Path> persistRoot(const CacheSettings& settings) const
   {
-    if (m_persistRoot.empty())
+    if (settings.persistRoot.empty())
     {
       return std::nullopt;
     }
     std::string problem;
-    auto folder = files::resolve(m_persistRoot, problem);
+    auto folder = files::resolve(settings.persistRoot, problem);
     if (!folder && problem != m_persistProblem)
     {
       std::cerr << "Cache service: " << problem << std::endl;
@@ -398,66 +384,9 @@ private:
     m_subservices.publish(createSubRuntime(arr));
   }
 
-  void updateExcludedRegex()
-  {
-    m_excludedRegex.clear();
-    for (const auto& pattern : m_excluded)
-    {
-      try {
-        m_excludedRegex.emplace_back(pattern);
-      }
-      catch (const std::regex_error&) {
-      }
-    }
-  }
-
-  std::chrono::hours parseCacheDuration(const std::string& duration) const
-  {
-    if (duration.empty())
-    {
-      return std::chrono::hours::zero();
-    }
-
-    try {
-      size_t value = 0;
-      size_t idx = 0;
-      value = std::stoul(duration, &idx);
-
-      if (idx < duration.length())
-      {
-        char unit = duration[idx];
-        if (unit == 'h' || unit == 'H')
-        {
-          return std::chrono::hours(value);
-        }
-        else if (unit == 'd' || unit == 'D')
-        {
-          return std::chrono::hours(value * 24);
-        }
-        else if (unit == 'm' || unit == 'M')
-        {
-          return std::chrono::hours(value / 60);
-        }
-      }
-
-      return std::chrono::hours(value);
-    }
-    catch (...) {
-      return std::chrono::hours(48);
-    }
-  }
-
-  std::string m_key;
-  std::string m_outputKey = "path";
-  std::string m_persistRoot;
+  Published<CacheSettings> m_settings{*this, std::make_shared<CacheSettings>()};
   mutable std::string m_persistProblem; // the refusal last logged
-  std::string m_persistMode;
-  std::string m_filenameTemplate;
   std::map<std::string, Data> m_cache;
-  std::string m_cacheDuration;
-  std::chrono::hours m_maxAge;
-  std::vector<std::string> m_excluded;
-  std::vector<std::regex> m_excludedRegex;
 
   Published<SubRuntime> m_subservices{*this};
   std::vector<json> m_subserviceConfig;

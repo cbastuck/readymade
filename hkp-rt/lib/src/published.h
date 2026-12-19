@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <type_traits>
 #include <utility>
 
@@ -27,6 +28,12 @@ namespace hkp
 //
 //   // configure():
 //   m_pipeline.publish(createSubRuntime(config));
+//
+// Settings a run reads are held the same way, together in one struct: a run is
+// then made with all of them from before an edit or all of them from after it.
+//
+//   // configure():
+//   m_settings.edit([&](Settings& next) { updateIfNeeded(next.key, (*j)["key"]); });
 template <typename T>
 class Published
 {
@@ -71,8 +78,11 @@ public:
   // run is still inside it: what they drive themselves ends with the edit.
   void publish(std::shared_ptr<T> next)
   {
-    const auto replaced = std::exchange(m_owned, std::move(next));
-    m_current.store(m_owned.get());
+    std::shared_ptr<T> replaced;
+    {
+      std::lock_guard<std::mutex> lock(m_editing);
+      replaced = replace(std::move(next));
+    }
     if (!replaced)
     {
       return;
@@ -81,14 +91,46 @@ public:
     {
       replaced->shutdown();
     }
-    if (auto* host = m_owner.parentHost())
+    retire(std::move(replaced));
+  }
+
+  // Gives `change` a copy of what is published, and publishes that. From any
+  // thread, a run included: edits wait for each other, never for a run. When
+  // `change` throws, nothing changes.
+  //
+  // A view the caller itself holds is not to be used after this: outside a
+  // runtime, what it shows is freed here.
+  template <typename Change>
+  void edit(Change change)
+  {
+    std::shared_ptr<T> replaced;
     {
-      host->retire(replaced);
+      std::lock_guard<std::mutex> lock(m_editing);
+      auto next = std::make_shared<T>(*m_owned);
+      change(*next);
+      replaced = replace(std::move(next));
     }
+    retire(std::move(replaced));
   }
 
 private:
+  std::shared_ptr<T> replace(std::shared_ptr<T> next)
+  {
+    auto replaced = std::exchange(m_owned, std::move(next));
+    m_current.store(m_owned.get());
+    return replaced;
+  }
+
+  void retire(std::shared_ptr<T> replaced)
+  {
+    if (auto* host = m_owner.parentHost())
+    {
+      host->retire(std::move(replaced));
+    }
+  }
+
   const Service& m_owner;
+  std::mutex m_editing; // m_owned, and publishing
   std::shared_ptr<T> m_owned;
   std::atomic<T*> m_current;
 };

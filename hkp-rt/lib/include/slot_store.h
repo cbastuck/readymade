@@ -1,7 +1,9 @@
 #pragma once
 
 #include <map>
+#include <mutex>
 #include <string>
+#include <utility>
 
 #include <types/data.h>
 
@@ -18,6 +20,9 @@ namespace hkp {
 // Deliberately not a cache: nothing expires, nothing is computed on a miss. It
 // is a cell, and the services that read and write it say what it means.
 //
+// Read and written from any thread: the pipelines sharing a store are entered
+// from several, and what is held is also read for a service's state.
+//
 // Matches hkp-node's SlotStore and hkp-python's, so a board written against one
 // runtime behaves the same on another.
 class SlotStore
@@ -28,13 +33,20 @@ public:
   // decides what an empty cell means for it; here it is only "not set".
   Data get(const std::string& name) const
   {
+    std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_cells.find(name);
     return it == m_cells.end() ? Data{} : it->second;
   }
 
-  void set(const std::string& name, Data value) { m_cells[name] = std::move(value); }
+  void set(const std::string& name, Data value)
+  {
+    // What was held leaves in `value`, freed after the lock is let go.
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::swap(m_cells[name], value);
+  }
 
 private:
+  mutable std::mutex m_mutex;
   std::map<std::string, Data> m_cells;
 };
 

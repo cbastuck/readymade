@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -445,4 +446,131 @@ TEST_CASE("an If's condition is changed while runs are matched against it",
   runner.join();
   REQUIRE(ran);
   REQUIRE(missed == 0);
+}
+
+namespace {
+
+// A service whose settings are changed, what it is changed between, and what a
+// run may answer: each of these belongs to one of the settings as a whole.
+struct Edited {
+  std::string name;
+  std::string serviceId;
+  json initial;
+  std::vector<json> edits;
+  std::vector<json> answers;
+};
+
+// Long enough to live on the heap, where a value read while it is replaced is
+// gone rather than merely mixed.
+const std::string LONG_A(200, 'a');
+const std::string LONG_B(300, 'b');
+
+std::vector<Edited> editedServices() {
+  return {
+    {"map", "map", json::object(),
+     {{{"template", {{"a=", "params.value + 1"}, {"text", LONG_A}}}, {"mode", "replace"}},
+      {{"template", {{"b=", "[params.key, params.group]"}, {"text", LONG_B}}}, {"mode", "replace"}},
+      {{"template", {{"c", 1}}}, {"mode", "add"}}},
+     {{{"a", 2}, {"text", LONG_A}},
+      {{"b", {"k", "g"}}, {"text", LONG_B}},
+      [] { json merged = INPUT; merged["c"] = 1; return merged; }()}},
+    // What a pass warns about is part of the state.
+    {"map that warns", "map", json::object(),
+     {{{"template", {{"a=", "params." + LONG_A}}}}, {{"template", {{"b=", "params." + LONG_B}}}}},
+     {{{"a", nullptr}}, {{"b", nullptr}}}},
+    // The first template matches under AND only, the second under OR only.
+    {"filter", "filter", {{"open", true}},
+     {{{"template", {{"value", 1}, {"key", "k"}}}, {"mode", "AND"}},
+      {{"template", {{"value", 1}, {"absent", LONG_A}}}, {"mode", "OR"}}},
+     {INPUT}},
+    {"cache", "cache", json::object(),
+     {{{"key", "key"}, {"outputKey", LONG_A}, {"excluded", {"^no", "^nor"}}},
+      {{"key", "group"}, {"outputKey", LONG_B}, {"excluded", {"^neither"}}}},
+     {INPUT}},
+    {"cache-subservices", "cache-subservices", json::object(),
+     {{{"key", "key"}, {"outputKey", LONG_A}, {"excluded", {"^no", "^nor"}}},
+      {{"key", "group"}, {"outputKey", LONG_B}, {"excluded", {"^neither"}}}},
+     {INPUT}},
+    // One property's value is never answered under the other's name.
+    {"hold", "hold", json::object(),
+     {{{"property", "value"}}, {{"property", "key"}}},
+     {{{"value", 1}}, {{"key", "k"}}}},
+    {"hold with a slot", "hold", {{"op", "write"}},
+     {{{"slot", LONG_A}}, {{"slot", LONG_B}}},
+     {INPUT}},
+  };
+}
+
+} // namespace
+
+TEST_CASE("a service's settings are changed while runs use them", "[runtime][edit][settings][stress]") {
+  for (const auto& edited : editedServices()) {
+    DYNAMIC_SECTION(edited.name) {
+      DeadlockWatchdog watchdog("changing settings waits for the runs", 60);
+      auto config = edited.initial;
+      config.update(edited.edits.back());
+      auto app = appWith(json::array({
+        json{{"serviceId", edited.serviceId}, {"uuid", "edited"}, {"state", config}},
+        service(Step::serviceId(), "after"),
+      }));
+
+      std::atomic<bool> stop{false};
+      std::atomic<int> runs{0};
+      std::atomic<int> mixed{0};
+      std::thread runner([&] {
+        while (!stop) {
+          const auto answer = getJSONFromData(app->processRuntime("rt-1", Data(INPUT)));
+          const bool whole = answer &&
+            std::find(edited.answers.begin(), edited.answers.end(), *answer) != edited.answers.end();
+          if (!whole || g_trace.take() != Ids{"after"})
+            ++mixed;
+          if (++runs % 64 == 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+      });
+      std::thread reader([&] {
+        while (!stop)
+          app->getServiceState("rt-1", "edited");
+      });
+      for (int i = 0; i < 1500; ++i)
+        app->configureService("rt-1", "edited", edited.edits[i % edited.edits.size()]);
+      const bool ran = waitUntil([&] { return runs > 100; });
+      stop = true;
+      runner.join();
+      reader.join();
+      REQUIRE(ran);
+      REQUIRE(mixed == 0);
+    }
+  }
+}
+
+TEST_CASE("a Map learns its template from one run and maps the next", "[runtime][edit][settings][stress]") {
+  // Sensing changes the settings from inside a run, beside edits of them and
+  // beside a run the Map is told to make itself.
+  DeadlockWatchdog watchdog("sensing waits for the runs", 60);
+  auto app = appWith(json::array({
+    json{{"serviceId", "map"}, {"uuid", "map"}}, service(Step::serviceId(), "after"),
+  }));
+  std::atomic<bool> stop{false};
+  std::thread runner([&] {
+    int runs = 0;
+    while (!stop) {
+      app->processRuntime("rt-1", Data(json{{"text", LONG_A}}));
+      if (++runs % 64 == 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  for (int i = 0; i < 500; ++i) {
+    app->configureService("rt-1", "map", json{{"sensingMode", true}});
+    app->configureService("rt-1", "map", json{{"mode", i % 2 ? "add" : "replace"}});
+    app->configureService("rt-1", "map",
+                          json{{"command", {{"action", "inject"}, {"params", {{"text", LONG_A}}}}}});
+  }
+  const bool learned = waitUntil([&] {
+    return app->getServiceState("rt-1", "map")["sensingMode"] == false;
+  });
+  stop = true;
+  runner.join();
+  REQUIRE(learned);
+  REQUIRE(app->getServiceState("rt-1", "map")["template"] == json{{"text", LONG_A}});
 }
