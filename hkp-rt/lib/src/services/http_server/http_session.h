@@ -165,6 +165,14 @@ private:
   boost::beast::flat_buffer buffer_;
   std::optional<boost::beast::http::request_parser<boost::beast::http::string_body>> parser_;
   std::shared_ptr<void> res_;
+  // Whether the caller may send another request on this connection. On a mount it
+  // may not: who a connection belongs to was decided from its first request
+  // (front_door.h), and the next one may be for another mount or for the api.
+  bool keepsConnection() const
+  {
+    return m_mountPath.empty() && parser_.has_value() && parser_->get().keep_alive();
+  }
+
   send_lambda lambda_;
   HttpServerImpl& server_;
   unsigned int m_sessionId;

@@ -211,7 +211,7 @@ void Session::sendJsonResponseWithCors(const json& data)
 
 void Session::sendCorsPreflightResponse()
 {
-  const bool keepAlive = parser_.has_value() && parser_->get().keep_alive();
+  const bool keepAlive = keepsConnection();
   auto res = std::make_shared<http::response<http::string_body>>();
   res->version(11);
   res->result(http::status::no_content);
@@ -341,7 +341,7 @@ bool Session::sendAnswerEnvelope(const Data& data)
     return false;
   }
 
-  const bool keepAlive = parser_.has_value() && parser_->get().keep_alive();
+  const bool keepAlive = keepsConnection();
   http::response<http::string_body> res;
   res.version(11);
   res.result(answer->status);
@@ -428,7 +428,7 @@ void Session::sendJsonData(const json& j, bool useEventStream)
     return;
   }
 
-  const bool keepAlive = !useEventStream && parser_.has_value() && parser_->get().keep_alive();
+  const bool keepAlive = !useEventStream && keepsConnection();
   auto res = useEventStream ? createHttpEventStreamHeaders() : createHttpResponse(j);
   if (!useEventStream)
   {
@@ -480,7 +480,7 @@ void Session::sendBinaryResponse(const BinaryData& binary)
 {
   try
   {
-    const bool keepAlive = parser_.has_value() && parser_->get().keep_alive();
+    const bool keepAlive = keepsConnection();
     http::response<http::string_body> res;
     res.version(11);
     res.result(http::status::ok);

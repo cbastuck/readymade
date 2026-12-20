@@ -8,8 +8,15 @@
 #include <sys/stat.h>
 #endif
 
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
+#include <boost/asio/write.hpp>
+
 #include <mounts.h>
 #include <http/front_door.h>
+
+#include "nested_fixture.h"
+#include "services/http_server/http_server_subservices.h"
 
 using namespace hkp;
 
@@ -273,4 +280,49 @@ TEST_CASE("an upgrade is passed through as one", "[mounts][front-door]") {
   REQUIRE(passed.find("Connection: Upgrade\r\n") != std::string::npos);
   REQUIRE(passed.find("Connection: close") == std::string::npos);
   REQUIRE(passed.find("Upgrade: websocket\r\n") != std::string::npos);
+}
+
+TEST_CASE("a mount answers one request on a connection, and no other's",
+          "[mounts][front-door]") {
+  // A browser or a proxy sends its next request on the connection it has open,
+  // and that may be one for the api or for somebody else's mount.
+  using tcp = boost::asio::ip::tcp;
+  nested_fixture::NestedHost host;
+  host.mountBase = "http://127.0.0.1:1";
+  auto endpoint = std::make_shared<HttpServerSubservices>("mine");
+  host.addService(endpoint);
+  nested_fixture::FakeItemService::seen().clear();
+  host.instances["seen"] = std::make_shared<nested_fixture::FakeItemService>("seen");
+  endpoint->configure(Data(json{
+    {"onRequest", json::array({{{"instanceId", "seen"}, {"serviceId", "fake"}}})},
+    {"bypass", false},
+  }));
+  REQUIRE(host.adopter);
+
+  for (const std::string next : {"/runtimes", "/hosted/other/ui", "/hosted/mine/again"})
+  {
+    INFO(next);
+    boost::asio::io_context io;
+    tcp::acceptor acceptor(io, {boost::asio::ip::address_v4::loopback(), 0});
+    tcp::socket caller(io);
+    caller.connect(acceptor.local_endpoint());
+    auto accepted = acceptor.accept();
+    const auto before = nested_fixture::FakeItemService::seen().size();
+    host.adopter(MountedConnection{
+      std::move(accepted),
+      "GET /first HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\n\r\n",
+      "/hosted/mine"});
+    boost::system::error_code ignored;
+    boost::asio::write(caller,
+      boost::asio::buffer("GET " + next + " HTTP/1.1\r\nHost: h\r\n\r\n"), ignored);
+
+    std::string answer;
+    boost::system::error_code ended;
+    boost::asio::read(caller, boost::asio::dynamic_buffer(answer), ended);
+    REQUIRE(answer.find("Connection: close") != std::string::npos);
+    REQUIRE(answer.find("/first") != std::string::npos);
+    REQUIRE(answer.find("HTTP/1.1", 1) == std::string::npos);
+    REQUIRE(nested_fixture::FakeItemService::seen().size() == before + 1);
+  }
+  endpoint->shutdown();
 }

@@ -67,15 +67,17 @@ public:
   // Set, the host serves mounts: a mount's address is this, then
   // `/hosted/<name>`, as a runtime server gives one. Empty, it serves none.
   std::string mountBase;
+  MountAdopter adopter; // of the last mount claimed
 
   void addService(std::shared_ptr<Service> svc) {
     svc->setParentHost(*this);
     services.push_back(std::move(svc));
   }
 
-  MountHandle mountEndpoint(const std::string& name, MountAdopter) override {
+  MountHandle mountEndpoint(const std::string& name, MountAdopter claimed) override {
     if (mountBase.empty())
       return {};
+    adopter = std::move(claimed);
     return MountHandle(name, mountBase + MOUNT_PREFIX + "/" + name, [] {});
   }
 
