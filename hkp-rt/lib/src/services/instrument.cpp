@@ -298,6 +298,80 @@ json transportToJson(const plugin::Transport& t)
   };
 }
 
+void applyTransportJson(const json& t, plugin::Transport& transport)
+{
+  if (!t.is_object())
+  {
+    return;
+  }
+  if (t.contains("bpm") && t["bpm"].is_number())
+  {
+    const double bpm = t["bpm"].get<double>();
+    if (std::isfinite(bpm) && bpm > 0.0)
+    {
+      transport.bpm = bpm;
+    }
+  }
+  if (t.contains("beat") && t["beat"].is_number())
+  {
+    const double beat = t["beat"].get<double>();
+    if (std::isfinite(beat))
+    {
+      transport.beat = beat;
+    }
+  }
+  if (t.contains("playing") && t["playing"].is_boolean())
+  {
+    transport.playing = t["playing"].get<bool>();
+  }
+  if (t.contains("numerator") && t["numerator"].is_number_integer())
+  {
+    const int num = t["numerator"].get<int>();
+    if (num > 0)
+    {
+      transport.numerator = num;
+    }
+  }
+  if (t.contains("denominator") && t["denominator"].is_number_integer())
+  {
+    const int den = t["denominator"].get<int>();
+    if (den > 0)
+    {
+      transport.denominator = den;
+    }
+  }
+}
+
+// What a caller said about its transport somewhere inside the block.
+struct TransportChange
+{
+  int frame = 0;
+  json transport;
+};
+
+// Reads `[{ "frame": 256, "bpm": 90, "beat": 4 }, ...]`, sorted by frame.
+bool parseTransportChanges(const json& value, std::vector<TransportChange>& changes, std::string& error)
+{
+  if (!value.is_array())
+  {
+    error = "transportChanges must be an array";
+    return false;
+  }
+  for (const auto& entry : value)
+  {
+    if (!entry.is_object() || !entry.contains("frame") || !entry["frame"].is_number_integer())
+    {
+      error = "a transport change must be an object with an integer 'frame'";
+      return false;
+    }
+    changes.push_back({entry["frame"].get<int>(), entry});
+  }
+  std::stable_sort(changes.begin(), changes.end(), [](const TransportChange& a, const TransportChange& b) {
+    return a.frame < b.frame;
+  });
+  return true;
+}
+
 } // namespace
 
 Instrument::Instrument(const std::string& instanceId)
@@ -327,51 +401,49 @@ void Instrument::ensureScannedLocked() const
   }
 }
 
-bool Instrument::applyTransportJsonLocked(const json& t)
+// Keeps what the loaded plugin sounds like now, for reloadPluginLocked() to give
+// to the next instance.
+void Instrument::captureSoundLocked()
 {
-  if (!t.is_object())
+  if (!m_plugin)
   {
-    return false;
+    return;
   }
-  bool beatExplicitlySet = false;
-  if (t.contains("bpm") && t["bpm"].is_number())
+  auto captured = m_plugin->state();
+  if (!captured.empty())
   {
-    const double bpm = t["bpm"].get<double>();
-    if (std::isfinite(bpm) && bpm > 0.0)
-    {
-      m_transport.bpm = bpm;
-    }
+    m_presetBytes = std::move(captured);
+    m_presetStateBase64 = encodePresetBase64(m_presetBytes);
   }
-  if (t.contains("beat") && t["beat"].is_number())
+}
+
+// Switches the loaded plugin, and loads it again with its sound only where it
+// cannot be switched.
+bool Instrument::setOfflineLocked(bool offline)
+{
+  if (offline == m_offline)
   {
-    const double beat = t["beat"].get<double>();
-    if (std::isfinite(beat))
-    {
-      m_transport.beat = beat;
-      beatExplicitlySet = true;
-    }
+    return true;
   }
-  if (t.contains("playing") && t["playing"].is_boolean())
+  m_offline = offline;
+  if (!m_plugin || m_plugin->setOffline(offline))
   {
-    m_transport.playing = t["playing"].get<bool>();
+    return true;
   }
-  if (t.contains("numerator") && t["numerator"].is_number_integer())
+  captureSoundLocked();
+  return reloadPluginLocked();
+}
+
+// Silence, and nothing queued.
+bool Instrument::resetLocked()
+{
+  m_pendingMidi.clear();
+  if (!m_plugin || m_plugin->reset())
   {
-    const int num = t["numerator"].get<int>();
-    if (num > 0)
-    {
-      m_transport.numerator = num;
-    }
+    return true;
   }
-  if (t.contains("denominator") && t["denominator"].is_number_integer())
-  {
-    const int den = t["denominator"].get<int>();
-    if (den > 0)
-    {
-      m_transport.denominator = den;
-    }
-  }
-  return beatExplicitlySet;
+  captureSoundLocked();
+  return reloadPluginLocked();
 }
 
 bool Instrument::reloadPluginLocked()
@@ -544,17 +616,20 @@ json Instrument::configure(Data data)
 
       if (cfg->contains("offline") && (*cfg)["offline"].is_boolean())
       {
-        const bool off = (*cfg)["offline"].get<bool>();
-        if (off != m_offline)
+        const bool offline = (*cfg)["offline"].get<bool>();
+        if (needReload)
         {
-          m_offline = off;
-          needReload = true;
+          m_offline = offline;
+        }
+        else
+        {
+          setOfflineLocked(offline);
         }
       }
 
       if (cfg->contains("transport") && (*cfg)["transport"].is_object())
       {
-        applyTransportJsonLocked((*cfg)["transport"]);
+        applyTransportJson((*cfg)["transport"], m_transport);
       }
 
       bool presetUpdated = false;
@@ -596,11 +671,7 @@ json Instrument::configure(Data data)
 
       if (cfg->contains("reset") && (*cfg)["reset"].is_boolean() && (*cfg)["reset"].get<bool>())
       {
-        m_pendingMidi.clear();
-        if (m_plugin)
-        {
-          m_plugin->reset();
-        }
+        resetLocked();
       }
 
       if (cfg->contains("capturePreset") && (*cfg)["capturePreset"].is_boolean()
@@ -933,6 +1004,8 @@ Data Instrument::process(Data data)
   // render format per request so the remote instrument matches their clock.
   double requestedSampleRate = 0.0;
   int requestedChannels = 0;
+  std::optional<bool> requestedOffline;
+  std::vector<TransportChange> transportChanges;
 
   auto applyQueryParams = [&](const json& query) {
     if (!query.is_object())
@@ -977,6 +1050,10 @@ Data Instrument::process(Data data)
     if (query.contains("channels") && parseIntParam(query["channels"], ival))
     {
       requestedChannels = ival;
+    }
+    if (query.contains("offline") && parseBoolParam(query["offline"], bval))
+    {
+      requestedOffline = bval;
     }
     if (query.contains("reset") && parseBoolParam(query["reset"], bval))
     {
@@ -1024,7 +1101,12 @@ Data Instrument::process(Data data)
       }
       if (j.contains("transport") && j["transport"].is_object())
       {
-        applyTransportJsonLocked(j["transport"]);
+        applyTransportJson(j["transport"], m_transport);
+      }
+      if (j.contains("transportChanges")
+          && !parseTransportChanges(j["transportChanges"], transportChanges, parseError))
+      {
+        return false;
       }
       if (j.contains("blockSize") && j["blockSize"].is_number_integer())
       {
@@ -1049,6 +1131,10 @@ Data Instrument::process(Data data)
       if (j.contains("channels") && j["channels"].is_number_integer())
       {
         requestedChannels = j["channels"].get<int>();
+      }
+      if (j.contains("offline") && j["offline"].is_boolean())
+      {
+        requestedOffline = j["offline"].get<bool>();
       }
       if (j.contains("reset") && j["reset"].is_boolean())
       {
@@ -1148,17 +1234,10 @@ Data Instrument::process(Data data)
       && requestedSampleRate <= kMaxSampleRate
       && requestedSampleRate != m_sampleRate)
   {
-    // Keep the current sound across the sample-rate switch: capture the
-    // plugin's state so reloadPluginLocked() restores it on the new instance.
-    if (m_plugin)
-    {
-      auto captured = m_plugin->state();
-      if (!captured.empty())
-      {
-        m_presetBytes = std::move(captured);
-        m_presetStateBase64 = encodePresetBase64(m_presetBytes);
-      }
-    }
+    // Keep the current sound across the sample-rate switch. One reload covers a
+    // change of mode that comes with it.
+    captureSoundLocked();
+    m_offline = requestedOffline.value_or(m_offline);
     m_sampleRate = requestedSampleRate;
     if (!reloadPluginLocked() || !m_plugin)
     {
@@ -1166,10 +1245,14 @@ Data Instrument::process(Data data)
     }
   }
 
-  if (resetBeforeRender)
+  if (requestedOffline && (!setOfflineLocked(*requestedOffline) || !m_plugin))
   {
-    m_pendingMidi.clear();
-    m_plugin->reset();
+    return failLocked(m_error.empty() ? "instrument: switching offline rendering failed" : m_error);
+  }
+
+  if (resetBeforeRender && (!resetLocked() || !m_plugin))
+  {
+    return failLocked(m_error.empty() ? "instrument: reset failed" : m_error);
   }
 
   // Enqueue-only path (e.g. POST /midi or { midi: [...], render: false }):
@@ -1213,13 +1296,31 @@ Data Instrument::process(Data data)
   m_left.assign(n, 0.0f);
   m_right.assign(n, 0.0f);
 
-  m_plugin->process(m_left.data(), m_right.data(), frames, events, m_transport);
-
-  // Advance musical beat when transport is playing so ticks without an explicit
-  // `beat` stay continuous; a subsequent transport update snaps cleanly.
-  if (m_transport.playing && m_sampleRate > 0.0)
+  // Renders up to each change of the transport and goes on from there. The
+  // musical beat advances while playing, so calls without an explicit `beat`
+  // stay continuous; a subsequent transport update snaps cleanly.
+  auto change = transportChanges.cbegin();
+  auto event = events.begin();
+  for (int done = 0; done < frames;)
   {
-    m_transport.beat += static_cast<double>(frames) * (m_transport.bpm / 60.0 / m_sampleRate);
+    for (; change != transportChanges.cend() && change->frame <= done; ++change)
+    {
+      applyTransportJson(change->transport, m_transport);
+    }
+    const int end = change != transportChanges.cend() ? std::min(change->frame, frames) : frames;
+
+    std::vector<plugin::RawMidiEvent> part;
+    for (; event != events.end() && event->frame < end; ++event)
+    {
+      part.push_back({event->frame - done, std::move(event->bytes)});
+    }
+    m_plugin->process(m_left.data() + done, m_right.data() + done, end - done, part, m_transport);
+
+    if (m_transport.playing && m_sampleRate > 0.0)
+    {
+      m_transport.beat += static_cast<double>(end - done) * (m_transport.bpm / 60.0 / m_sampleRate);
+    }
+    done = end;
   }
 
   const std::size_t totalSamples = n * static_cast<std::size_t>(m_channels);

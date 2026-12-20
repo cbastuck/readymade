@@ -145,8 +145,17 @@ public:
                const std::vector<RawMidiEvent>& events,
                const Transport& transport);
 
-  // Silences held notes, delay lines, and internal tails.
-  virtual void reset() = 0;
+  // Neither of these two is called while process() runs, and both keep the sound
+  // and an open editor. False when the plugin cannot go on afterwards: it has to
+  // be loaded again then.
+
+  // Silences held notes, delay lines, and internal tails. Offline this takes as
+  // long as it needs to leave nothing behind, so that what is rendered after it
+  // is the same every time.
+  virtual bool reset() = 0;
+
+  // Tells the plugin whether it renders to a deadline.
+  virtual bool setOffline(bool offline) = 0;
 
   // Opaque preset state in the plugin format's native representation
   // (XML .aupreset plist for Audio Units). Empty if unavailable.

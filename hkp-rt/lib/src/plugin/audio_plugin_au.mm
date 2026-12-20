@@ -747,13 +747,11 @@ public:
       return YES;
     };
 
-    if (![m_unit allocateRenderResourcesAndReturnError:&error])
+    if (!allocate(&error))
     {
       throw std::runtime_error("Audio Unit failed to allocate render resources: " + describe(error));
     }
 
-    m_render = m_unit.renderBlock;
-    m_midi   = m_unit.scheduleMIDIEventBlock;
     m_pull   = ^AUAudioUnitStatus(AudioUnitRenderActionFlags*,
                                   const AudioTimeStamp*,
                                   AUAudioFrameCount frames,
@@ -785,7 +783,18 @@ public:
     m_unit.transportStateBlock = nil;
   }
 
-  void reset() override { [m_unit reset]; }
+  // Not every unit forgets all it played: Apple's DLSMusicDevice goes on with a
+  // faint tail. Only allocating what it renders with again ends that.
+  bool reset() override
+  {
+    [m_unit reset];
+    return !m_unit.renderingOffline || reallocate(true);
+  }
+
+  bool setOffline(bool offline) override
+  {
+    return static_cast<bool>(m_unit.renderingOffline) == offline || reallocate(offline);
+  }
 
   std::vector<uint8_t> state() override
   {
@@ -1019,6 +1028,32 @@ protected:
   }
 
 private:
+  // A unit has to be told that it renders offline before it allocates what it
+  // renders with. It stays loaded, and so do its parameters and its view.
+  bool reallocate(bool offline)
+  {
+    @autoreleasepool
+    {
+      m_render = nil;
+      m_midi   = nil;
+      [m_unit deallocateRenderResources];
+      m_unit.renderingOffline = offline;
+      NSError* error = nil;
+      return allocate(&error);
+    }
+  }
+
+  bool allocate(NSError** error)
+  {
+    if (![m_unit allocateRenderResourcesAndReturnError:error])
+    {
+      return false;
+    }
+    m_render = m_unit.renderBlock;
+    m_midi   = m_unit.scheduleMIDIEventBlock;
+    return true;
+  }
+
   static int setFormat(AUAudioUnitBus* bus, double sampleRate)
   {
     for (const AVAudioChannelCount channels : {2U, 1U})

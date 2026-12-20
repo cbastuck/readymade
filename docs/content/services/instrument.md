@@ -31,13 +31,13 @@ While a plugin is loaded, the service tells macOS that its host is doing latency
 | `sampleRate` | `number` | `44100` | Render sample rate in Hz (`8000`–`384000`) |
 | `blockSize` | `number` | `512` | Number of frames rendered per `process()` call |
 | `channels` | `1 \| 2` | `1` | Output layout in `FloatRingBuffer`: `1` (mono downmix) or `2` (interleaved stereo L/R) |
-| `offline` | `boolean` | `false` | Hint to the plugin for offline rendering |
+| `offline` | `boolean` | `false` | Tells the plugin that nobody is waiting for its audio in real time, so it may take longer and sound better. Changing it keeps the loaded plugin, its sound and its open editor |
 | `transport` | `object` | `{ bpm: 120, beat: 0, playing: false, numerator: 4, denominator: 4 }` | Host musical context exposed to the plugin |
 | `presetState` | `string` | `""` | Base64-encoded native preset bytes (`.aupreset` XML plist for AU) |
 
 One-shot configure actions:
 - `{ "rescan": true }` — re-scan installed plugins and refresh `availablePlugins`
-- `{ "reset": true }` — silence held notes/tails and drop queued MIDI
+- `{ "reset": true }` — silence held notes/tails and drop queued MIDI. With `offline` on, the plugin also sets up its rendering again, because some plugins keep a faint tail through a reset
 - `{ "capturePreset": true }` — capture the loaded plugin's current preset into `presetState`
 
 ## Input / Output
@@ -51,9 +51,13 @@ Accepted raw MIDI inputs:
 - **`BinaryData`**: raw MIDI byte stream (1/2/3-byte channel/system messages, running status, real-time bytes, SysEx)
 - **JSON byte array**: `[144, 60, 100]` or array of messages `[[144, 60, 100], [144, 64, 100]]`
 - **Timed JSON events**: `[{ "frame": 0, "bytes": [144, 60, 100] }, { "frame": 256, "bytes": "80 3C 00" }]`
-- **JSON object**: `{ "midi"?: ..., "transport"?: { "bpm"?, "beat"?, "playing"?, "numerator"?, "denominator"? }, "blockSize"?: number, "frameCount"?: number, "reset"?: boolean, "render"?: boolean }`
+- **JSON object**: `{ "midi"?: ..., "transport"?: { "bpm"?, "beat"?, "playing"?, "numerator"?, "denominator"? }, "transportChanges"?: [{ "frame", "bpm"?, "beat"?, ... }], "blockSize"?: number, "frameCount"?: number, "sampleRate"?: number, "channels"?: 1 | 2, "offline"?: boolean, "reset"?: boolean, "render"?: boolean }`
 - **`MixedData`**: `meta` JSON for `transport` / `blockSize` / `frameCount` + `binary` raw MIDI bytes
-- **HTTP request envelope** (from `http-server-subservices`): automatically unwrapped (`body` plus optional query parameters `bpm`, `beat`, `playing`, `numerator`, `denominator`, `blockSize`, `frameCount`, `reset`, `render`).
+- **HTTP request envelope** (from `http-server-subservices`): automatically unwrapped (`body` plus optional query parameters `bpm`, `beat`, `playing`, `numerator`, `denominator`, `blockSize`, `frameCount`, `sampleRate`, `channels`, `offline`, `reset`, `render`).
+
+`sampleRate`, `channels` and `offline` stay as the last caller set them. A new `sampleRate` loads the plugin again with its sound kept, which can take seconds.
+
+`transport` holds at the first frame of the block. Where the tempo changes or a loop starts over inside it, `transportChanges` says at which frame and how it goes on; whatever an entry leaves out stays as it was. This lets one request cover several blocks of a DAW.
 
 ### Remote hosting over HTTP
 
@@ -62,6 +66,18 @@ Place `instrument` inside `http-server-subservices` (`onRequest`):
 - `POST /midi` (or any payload with `"render": false`) queues raw MIDI events for the next rendered block and answers `{ "queued": N, "pending": M }` without advancing audio time or emitting an extra audio block.
 - On the caller side, pipe `http-client` into `audio-output` with `stream: true`, matching `sampleRate` and `channels` (`1` or `2`), for gapless Web Audio playback.
 - Every `/render` response carries the whole block rendered for that request, also when several callers render at once. They share one plugin, though: each request moves it on by a block, so two callers streaming at the same time each hear only part of what it plays. Stop the board's own stream while a DAW is playing the instrument, or give each caller an `instrument` of its own.
+
+### Playing it from a DAW
+
+The BLANK plugin streams an instrument into a DAW track. It sends the DAW's sample rate, tempo and position with every request, so nothing of that has to be set on the board.
+
+**Bouncing.** When the DAW says that it renders offline, BLANK waits for the audio instead of filling in silence, and sends `offline: true`. It begins every bounce with a `reset`, so what was played before does not get into the file, and it asks in requests of one fixed size, so that an instrument that plays the same thing twice also gives the same file twice.
+
+How fast that is depends on the network: the audio for a moment needs the MIDI up to that moment, so BLANK can be ahead by its latency at most. That makes about *latency ÷ round trip* times real time, e.g. 3× with 100 ms of latency and a 30 ms round trip. On one machine the instrument is the limit. A larger buffer in BLANK makes bounces over a network faster.
+
+When the connection is lost, BLANK waits up to 30 s for it. After that the rest of the bounce is silent, and BLANK's *Status* tab says so until the next one. A server that was restarted in between has forgotten the notes it was holding, so BLANK also says when the connection was lost and came back.
+
+*Host renders* on the same tab shows what the DAW says. A DAW that bounces without saying *Offline* is treated like playback, and the bounce can have gaps: bounce in real time then.
 
 ### Remote plugin UI
 

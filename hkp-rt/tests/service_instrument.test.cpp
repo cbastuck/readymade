@@ -314,6 +314,159 @@ TEST_CASE("every caller of an instrument gets the block rendered for it", "[inst
   REQUIRE(wrongBlocks == 0);
 }
 
+TEST_CASE("switching a loaded plugin to offline rendering keeps it, its sound and its editor",
+          "[instrument][au][offline]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  plugin::PluginInfo info;
+  info.ref = {plugin::Format::au, kAppleDlsId};
+  info.instrument = true;
+  auto dls = plugin::loadPlugin(info, 44100.0, 512);
+  auto editor = dls->openEditor();
+  REQUIRE(editor);
+  const auto parameters = dls->parameters();
+  REQUIRE_FALSE(parameters.empty());
+  const auto& first = parameters.front();
+  REQUIRE(dls->setParameter(first.address, first.maxValue));
+
+  const auto playsANote = [&] {
+    std::vector<float> left(4096);
+    std::vector<float> right(4096);
+    REQUIRE(dls->reset());
+    dls->process(left.data(), right.data(), 4096, {{0, {0x90, 0x3C, 0x64}}}, {});
+    return peakAbs(left) > 0.001f;
+  };
+  for (const bool offline : {true, true, false})
+  {
+    REQUIRE(dls->setOffline(offline));
+    REQUIRE(playsANote());
+    REQUIRE(editor->isOpen());
+    REQUIRE(dls->parameters().front().value == first.maxValue);
+  }
+}
+
+TEST_CASE("a caller of an instrument says when it renders offline", "[instrument][au][offline]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  Instrument inst("dls");
+  inst.configure(Data(json{{"pluginId", kAppleDlsId}, {"channels", 2}}));
+  REQUIRE(inst.getState()["offline"] == false);
+
+  const auto render = [&](json request) {
+    return drainBuffer(inst.process(Data(std::move(request))));
+  };
+  REQUIRE(render({{"frameCount", 300}, {"offline", true}}).size() == 300 * 2);
+  REQUIRE(inst.getState()["offline"] == true);
+  // A reload captures the sound first, so there was none.
+  REQUIRE_FALSE(inst.getState().contains("presetState"));
+
+  // Said by nobody, it stays as it is.
+  REQUIRE(render({{"frameCount", 300}}).size() == 300 * 2);
+  REQUIRE(inst.getState()["offline"] == true);
+
+  REQUIRE(render({{"frameCount", 300}, {"offline", false}}).size() == 300 * 2);
+  REQUIRE(inst.getState()["offline"] == false);
+  REQUIRE_FALSE(inst.getState().contains("presetState"));
+
+  inst.configure(Data(json{{"offline", true}}));
+  REQUIRE(inst.getState()["offline"] == true);
+  REQUIRE(inst.getState()["loaded"] == true);
+  REQUIRE_FALSE(inst.getState().contains("presetState"));
+
+  // Together with a new sample rate, which does take a reload.
+  REQUIRE(render({{"frameCount", 300}, {"offline", false}, {"sampleRate", 48000}}).size() == 300 * 2);
+  REQUIRE(inst.getState()["offline"] == false);
+  REQUIRE(inst.getState()["sampleRate"] == 48000.0);
+  REQUIRE(inst.getState()["loaded"] == true);
+}
+
+TEST_CASE("offline, an instrument renders the same after every reset", "[instrument][au][offline]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  Instrument inst("dls");
+  inst.configure(Data(json{{"pluginId", kAppleDlsId}, {"channels", 2}}));
+  const auto bounce = [&] {
+    std::vector<float> all;
+    for (int i = 0; i < 10; ++i)
+    {
+      json request{{"frameCount", 4096}, {"offline", true}, {"reset", i == 0}};
+      if (i < 8)
+      {
+        request["midi"] = json::array({json{{"frame", 100}, {"bytes", json::array({0x90, 60 + i, 0x64})}}});
+      }
+      const auto part = drainBuffer(inst.process(Data(std::move(request))));
+      all.insert(all.end(), part.begin(), part.end());
+    }
+    return all;
+  };
+  const auto first = bounce();
+  REQUIRE(peakAbs(first) > 0.001f);
+  // The notes are still held when the next one starts.
+  REQUIRE(bounce() == first);
+  REQUIRE(bounce() == first);
+
+  REQUIRE(peakAbs(drainBuffer(inst.process(Data(json{{"frameCount", 4096}, {"reset", true}})))) == 0.0f);
+}
+
+TEST_CASE("the transport can change inside a block an instrument renders", "[instrument][au][offline]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+
+  Instrument inst("dls");
+  inst.configure(Data(json{{"pluginId", kAppleDlsId}, {"sampleRate", 48000}, {"channels", 2}}));
+  const auto note = [](int frame, int key) {
+    return json{{"frame", frame}, {"bytes", json::array({0x90, key, 0x64})}};
+  };
+  const json start{{"bpm", 120}, {"beat", 7.5}, {"playing", true}};
+  const auto beat = [&] { return inst.getState()["transport"]["beat"].get<double>(); };
+
+  // A loop back to beat 4 at another tempo, 600 frames in, with a note on
+  // either side of it.
+  const auto whole = drainBuffer(inst.process(Data(json{
+    {"reset", true},
+    {"frameCount", 1000},
+    {"transport", start},
+    {"transportChanges", json::array({json{{"frame", 600}, {"bpm", 90}, {"beat", 4.0}}})},
+    {"midi", json::array({note(100, 60), note(700, 67)})},
+  })));
+  REQUIRE(whole.size() == 1000 * 2);
+  REQUIRE(peakAbs(whole) > 0.001f);
+  REQUIRE(std::fabs(beat() - (4.0 + 400 * 90.0 / 60.0 / 48000.0)) < 1e-9);
+  REQUIRE(inst.getState()["transport"]["bpm"] == 90.0);
+
+  // The same as asking for the two parts one after the other.
+  auto parts = drainBuffer(inst.process(Data(json{
+    {"reset", true}, {"frameCount", 600}, {"transport", start}, {"midi", json::array({note(100, 60)})},
+  })));
+  const auto second = drainBuffer(inst.process(Data(json{
+    {"frameCount", 400},
+    {"transport", {{"bpm", 90}, {"beat", 4.0}}},
+    {"midi", json::array({note(100, 67)})},
+  })));
+  parts.insert(parts.end(), second.begin(), second.end());
+  REQUIRE(whole == parts);
+
+  // What cannot be read is refused rather than played at the wrong place.
+  const auto refused = getJSONFromData(inst.process(Data(json{{"transportChanges", json::array({json{{"beat", 1}}})}})));
+  REQUIRE(refused);
+  REQUIRE(refused->contains("error"));
+}
+
 TEST_CASE("instrument output composes directly into audio-encode (WAV)", "[instrument][au]")
 {
   if (!hasAppleDls())

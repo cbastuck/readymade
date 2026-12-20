@@ -31,6 +31,10 @@
  * and emits the resulting float32 samples in a FloatRingBuffer (mono downmix
  * or stereo interleaved, configured via `channels`).
  *
+ * A caller that renders faster than real time (a DAW bouncing) says so with
+ * `offline`, and describes tempo changes and jumps inside a block with
+ * `transportChanges`, so one call may cover several of its own blocks.
+ *
  * Calls with no MIDI input (Undefined, Null, empty JSON, or transport-only
  * ticks) still render a full block so self-generating instruments,
  * arpeggiators, and note release tails work cleanly.
@@ -56,7 +60,9 @@ public:
 private:
   void ensureScannedLocked() const;
   bool reloadPluginLocked();
-  bool applyTransportJsonLocked(const json& t);
+  void captureSoundLocked();
+  bool setOfflineLocked(bool offline);
+  bool resetLocked();
   Data failLocked(const std::string& message);
   std::optional<Data> handleUiRequest(const json& envelope);
 
