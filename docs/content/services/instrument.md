@@ -115,7 +115,7 @@ When the connection is lost, BLANK waits up to 30 s for it. After that the rest 
 The same `http-server-subservices` endpoint also exposes the hosted Audio Unit's UI offscreen (no macOS Screen Recording permission required; UI operations never hold the audio render lock):
 - `GET /ui` (or `/ui/info`) — opens the plugin's editor offscreen (AUv2 custom Cocoa UI, `AUGenericView` fallback, or AUv3 view controller) and returns `{ hasEditor, open, width, height, pluginName, parameters }`.
 - `GET /ui/frame?format=jpeg|png&quality=0.8` — captures and returns an encoded frame (`image/jpeg` or `image/png`) with `X-UI-Width` and `X-UI-Height` headers.
-- `POST /ui/input` — forwards pointer, drag, scroll, and keyboard events (`mouseDown`, `mouseUp`, `mouseMove`, `click`, `doubleClick`, `rightClick`, `drag`, `scroll`, `keyDown`, `keyUp`) in top-left editor coordinates.
+- `POST /ui/input` — forwards pointer, drag, scroll, and keyboard events (`mouseDown`, `mouseUp`, `mouseMove`, `click`, `doubleClick`, `rightClick`, `drag`, `scroll`, `keyDown`, `keyUp`) in top-left editor coordinates. Pop-up and context menus open inside the editor, so they are part of the frames and are used with the same events.
 - `GET /ui/parameters` & `POST /ui/parameter` — inspects and sets parameters directly on the Audio Unit's `AUParameterTree` (`{ address, value }`).
 - `POST /ui/close` — detaches and closes the offscreen editor window.
 

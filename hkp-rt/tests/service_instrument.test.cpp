@@ -13,6 +13,7 @@
 
 #include "click_instrument.h"
 #include "deadlock_watchdog.h"
+#include "main_thread.h"
 
 #include <boost/asio/connect.hpp>
 #include <boost/asio/io_context.hpp>
@@ -960,6 +961,86 @@ TEST_CASE("instrument exposes remote plugin UI frames, input injection, and para
   REQUIRE((*closeJson)["open"] == false);
 
   server->configure(Data(json{{"bypass", true}}));
+}
+
+TEST_CASE("a pop-up button's menu opens below it, inside the captured editor", "[instrument][au][ui][menu]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+  DeadlockWatchdog watchdog("an open menu keeps the main thread from going on");
+
+  plugin::PluginInfo info;
+  info.ref = {plugin::Format::au, kAppleDlsId};
+  info.instrument = true;
+  auto dls = plugin::loadPlugin(info, 44100.0, 512);
+
+  // "Render Quality" in Apple's editor, and "Minimum", the last item of its menu.
+  constexpr double buttonX = 298;
+  constexpr double buttonY = 126;
+  constexpr double minimumY = 230;
+
+  std::vector<uint8_t> closed;
+  std::vector<uint8_t> open;
+  std::vector<uint8_t> dismissed;
+  std::vector<uint8_t> chosen;
+  bool closedWithMenu = false;
+
+  // Menus need AppKit's loop, which a test does not run by itself.
+  main_thread::serve([&]() {
+    auto editor = dls->openEditor();
+    if (!editor)
+    {
+      return;
+    }
+    const auto click = [&](double x, double y) {
+      plugin::UiInputEvent event;
+      event.type = "click";
+      event.x = x;
+      event.y = y;
+      editor->sendInput(event);
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    };
+    const auto capture = [&]() {
+      auto frame = editor->captureFrame("png");
+      return frame ? frame->bytes : std::vector<uint8_t>();
+    };
+
+    closed = capture();
+    click(buttonX, buttonY);
+    open = capture();
+    click(20, 60);
+    dismissed = capture();
+    click(buttonX, buttonY);
+    click(buttonX, minimumY);
+    chosen = capture();
+
+    // Closing the editor closes the menu: the main thread is free again.
+    click(buttonX, buttonY);
+    dls->closeEditor();
+    editor = dls->openEditor();
+    closedWithMenu = editor && !capture().empty();
+
+    // And serve() returns although a menu is open.
+    if (editor)
+    {
+      click(buttonX, buttonY);
+    }
+  });
+
+  REQUIRE_FALSE(closed.empty());
+  REQUIRE(open != closed);
+  REQUIRE(dismissed == closed);
+  REQUIRE_FALSE(chosen.empty());
+  REQUIRE(chosen != closed);
+  REQUIRE(closedWithMenu);
+
+  const auto state = dls->state();
+  const std::string preset(state.begin(), state.end());
+  const auto key = preset.find("<key>render-quality</key>");
+  REQUIRE(key != std::string::npos);
+  REQUIRE(preset.substr(key, 60).find("<integer>0</integer>") != std::string::npos);
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 // capture, input injection, and parameter tree access for remote control.
 
 #include "./audio_plugin.h"
+#include "./editor_window_mac.h"
 
 #include "main_thread.h"
 
@@ -621,10 +622,7 @@ private:
     // Position off-screen so the backing store & CALayer tree stay active
     // without showing a window on the host's display or stealing focus.
     const NSRect frame = NSMakeRect(-16000, -16000, size.width, size.height);
-    surface.window = [[NSWindow alloc] initWithContentRect:frame
-                                                 styleMask:NSWindowStyleMaskBorderless
-                                                   backing:NSBackingStoreBuffered
-                                                     defer:NO];
+    surface.window = makeEditorWindow(frame);
     surface.window.releasedWhenClosed = NO;
     surface.window.opaque = YES;
     surface.window.backgroundColor = [NSColor windowBackgroundColor];

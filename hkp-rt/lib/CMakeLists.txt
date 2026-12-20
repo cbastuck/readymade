@@ -42,8 +42,9 @@ endif()
 
 if(HKP_PLUGINS_ENABLED AND CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT IOS)
   message(STATUS "hkp-rt-lib: Audio Unit plugin hosting enabled")
-  list(APPEND PLATFORM_SRC src/plugin/audio_plugin_au.mm)
-  set_source_files_properties(src/plugin/audio_plugin_au.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  list(APPEND PLATFORM_SRC src/plugin/audio_plugin_au.mm src/plugin/editor_window_mac.mm)
+  set_source_files_properties(src/plugin/audio_plugin_au.mm src/plugin/editor_window_mac.mm
+    PROPERTIES COMPILE_FLAGS "-fobjc-arc")
   list(APPEND PLATFORM_DEFINES "HKP_AU_PLUGINS_ENABLED=1")
   set(_HKP_AU_PLUGINS ON)
 endif()
