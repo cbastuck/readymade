@@ -158,7 +158,8 @@ public:
   virtual bool setOffline(bool offline) = 0;
 
   // Opaque preset state in the plugin format's native representation
-  // (XML .aupreset plist for Audio Units). Empty if unavailable.
+  // (XML .aupreset plist for Audio Units). Empty if unavailable. Both may be
+  // called while process() runs.
   virtual std::vector<uint8_t> state() = 0;
   virtual bool setState(const std::vector<uint8_t>& state) = 0;
 

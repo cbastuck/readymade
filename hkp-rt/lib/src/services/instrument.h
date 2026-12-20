@@ -40,6 +40,10 @@
  * `/format`. The answer names the plugin and says how many frames late it plays,
  * and no audio time passes.
  *
+ * A caller that keeps the plugin's sound (a DAW, with its project) gives it to
+ * `/sound`. `/format` says which revision of the sound the plugin has, and
+ * GET `/ui/sound` hands out the sound itself.
+ *
  * What a caller says it plays with (`sampleRate`, `channels`, `offline`,
  * `transport`) is in effect until the next one says otherwise, and is reported
  * as `live`. The configuration keeps the values the board gives for callers
@@ -81,6 +85,8 @@ private:
   void ensureScannedLocked() const;
   bool reloadPluginLocked();
   void captureSoundLocked();
+  void soundMayHaveChangedLocked();
+  int64_t soundRevisionLocked();
   bool setOfflineLocked(bool offline);
   bool resetLocked();
   Data failLocked(const std::string& message);
@@ -105,6 +111,11 @@ private:
   // The sound the plugin is given when it is loaded: the configured one, or the
   // one it had before it was loaded again.
   std::vector<uint8_t> m_presetBytes;
+  // Counts up whenever the sound may have changed. It starts somewhere else in
+  // every instance, so that a caller does not take one for another.
+  int64_t m_soundRevision;
+  // A plugin may take a moment to act on an edit, so it counts once more then.
+  std::optional<std::chrono::steady_clock::time_point> m_soundSettlesAt;
 
   // Discovery cache (lazy-initialized on first getState / load / rescan)
   mutable bool m_scanned = false;

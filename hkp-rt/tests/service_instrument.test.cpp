@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "click_instrument.h"
@@ -827,6 +828,234 @@ TEST_CASE("an instrument tells a caller how late its plugin plays", "[instrument
   REQUIRE_FALSE(none.contains("latency"));
 
   server->configure(Data(json{{"bypass", true}}));
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// The sound, for a caller that keeps it
+// ──────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+// Calls an instrument the way its endpoint does.
+struct Caller
+{
+  Instrument& inst;
+
+  Data send(const std::string& method, const std::string& path, const json& body = nullptr) const
+  {
+    json request{{"meta", {{"method", method}, {"path", path}, {"query", json::object()}}}};
+    if (!body.is_null())
+    {
+      request["body"] = body;
+    }
+    return inst.process(Data(request));
+  }
+  json post(const std::string& path, const json& body) const
+  {
+    const auto answer = getJSONFromData(send("POST", path, body));
+    return answer ? *answer : json();
+  }
+  // What GET /ui/sound answers, without the envelope.
+  json sound() const { return (*getJSONFromData(send("GET", "/ui/sound")))["body"]; }
+  int64_t revision() const { return post("/format", json::object())["sound"]; }
+  json parameter(std::size_t index) const { return post("/ui/parameters", json::object())["parameters"][index]; }
+  void edit(const json& parameter, double value) const
+  {
+    REQUIRE(post("/ui/parameter", {{"address", parameter["address"]}, {"value", value}})["ok"] == true);
+  }
+};
+
+// A value the parameter does not have.
+double otherValue(const json& parameter)
+{
+  const double low = parameter["min"];
+  const double high = parameter["max"];
+  return parameter["value"].get<double>() == low ? high : low;
+}
+
+} // namespace
+
+TEST_CASE("a caller of an instrument can keep its sound and bring it back", "[instrument][au][sound]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+  const json config{{"pluginFormat", "au"}, {"pluginId", kAppleDlsId}, {"channels", 2}};
+  Instrument first("first");
+  first.configure(Data(config));
+  const Caller caller{first};
+
+  const auto before = caller.revision();
+  const auto parameter = caller.parameter(0);
+  const double value = otherValue(parameter);
+  INFO(parameter.dump());
+  REQUIRE(caller.sound()["sound"] == before);
+  caller.edit(parameter, value);
+  const auto edited = caller.revision();
+  REQUIRE(edited > before);
+
+  const auto kept = caller.sound();
+  REQUIRE(kept["sound"] == edited);
+  REQUIRE(kept["pluginFormat"] == "au");
+  REQUIRE(kept["pluginId"] == kAppleDlsId);
+  REQUIRE_FALSE(first.getState().contains("presetState"));
+
+  // Another server, whose board starts with another sound.
+  Instrument second("second");
+  second.configure(Data(config));
+  const Caller later{second};
+  REQUIRE(later.parameter(0)["value"] != value);
+  json given = kept;
+  given.erase("sound");
+
+  SECTION("as it is")
+  {
+    const auto answer = later.post("/sound", given);
+    INFO(answer.dump());
+    REQUIRE(answer["applied"] == true);
+    REQUIRE(answer["sound"] == later.revision());
+    REQUIRE(later.parameter(0)["value"] == value);
+  }
+  SECTION("with another sample rate, and it outlives the next one")
+  {
+    given["sampleRate"] = 48000;
+    REQUIRE(later.post("/sound", given)["applied"] == true);
+    REQUIRE(second.getState()["live"]["sampleRate"] == 48000.0);
+    REQUIRE(later.parameter(0)["value"] == value);
+    later.post("/format", {{"sampleRate", 96000}});
+    REQUIRE(later.parameter(0)["value"] == value);
+  }
+  SECTION("not into another plugin, and not what is no sound")
+  {
+    const auto revision = later.revision();
+    for (const json& wrong : {json{{"pluginId", "aumu else appl"}}, json{{"state", "?"}}, json{{"state", ""}},
+                              json{{"state", "bm90IGEgcGxpc3Q="}}})
+    {
+      json body = given;
+      body.update(wrong);
+      const auto answer = later.post("/sound", body);
+      INFO(answer.dump());
+      REQUIRE(answer["applied"] == false);
+      REQUIRE(answer["error"].is_string());
+      REQUIRE(answer["pluginId"] == kAppleDlsId);
+      REQUIRE(answer["sound"] == revision);
+    }
+    REQUIRE(later.parameter(0)["value"] != value);
+  }
+  // The board keeps the sound it starts with.
+  REQUIRE_FALSE(second.getState().contains("presetState"));
+}
+
+TEST_CASE("an instrument counts up when its sound may have changed", "[instrument][au][sound]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+  Instrument inst("inst");
+  inst.configure(Data(json{{"pluginId", kAppleDlsId}}));
+  const Caller caller{inst};
+  // What loading it may still bring.
+  std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+  auto revision = caller.revision();
+  const auto countsUp = [&] {
+    const auto last = std::exchange(revision, caller.revision());
+    return revision > last;
+  };
+
+  SECTION("not for playing, a format, or the pointer moving")
+  {
+    inst.process(Data(json{{"midi", json::array({0x90, 60, 100})}}));
+    caller.post("/format", {{"sampleRate", 48000}});
+    caller.post("/ui/input", {{"type", "mouseMove"}, {"x", 10}, {"y", 10}});
+    inst.configure(Data(json{{"transport", {{"bpm", 90}}}}));
+    REQUIRE_FALSE(countsUp());
+  }
+  SECTION("for a click, and once more when the plugin had time to act on it")
+  {
+    caller.post("/ui/input", {{"type", "click"}, {"x", 5}, {"y", 5}});
+    REQUIRE(countsUp());
+    REQUIRE_FALSE(countsUp());
+    std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+    REQUIRE(countsUp());
+    REQUIRE_FALSE(countsUp());
+  }
+  SECTION("for a sound the board sets")
+  {
+    const std::string sound = caller.sound()["state"];
+    inst.configure(Data(json{{"presetState", sound}}));
+    REQUIRE(countsUp());
+  }
+}
+
+TEST_CASE("a sample rate set on the board keeps the sound", "[instrument][au][sound]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+  Instrument inst("inst");
+  inst.configure(Data(json{{"pluginId", kAppleDlsId}}));
+  const Caller caller{inst};
+  const auto parameter = caller.parameter(0);
+  caller.edit(parameter, otherValue(parameter));
+  inst.configure(Data(json{{"sampleRate", 48000}}));
+  REQUIRE(caller.parameter(0)["value"] == otherValue(parameter));
+
+  // Not into another plugin, and not over a sound that comes with it.
+  const std::string sound = caller.sound()["state"];
+  caller.edit(parameter, parameter["value"]);
+  inst.configure(Data(json{{"sampleRate", 44100}, {"presetState", sound}}));
+  REQUIRE(caller.parameter(0)["value"] == otherValue(parameter));
+}
+
+TEST_CASE("reading the sound of an instrument does not hold up its audio", "[instrument][au][sound]")
+{
+  if (!hasAppleDls())
+  {
+    SKIP("Apple DLSMusicDevice is not installed on this system");
+  }
+  DeadlockWatchdog watchdog("the sound is read on the main thread while it renders");
+  Instrument inst("inst");
+  inst.configure(Data(json{{"pluginId", kAppleDlsId}}));
+  std::atomic<bool> audio{false};
+  std::atomic<bool> rendered{false};
+  std::atomic<bool> reading{true};
+  std::thread player([&] {
+    while (reading)
+    {
+      audio = getRingBufferFromData(inst.process(Data(json{{"frameCount", 256}}))) != nullptr;
+      rendered = true;
+    }
+  });
+  const Caller caller{inst};
+  bool complete = true;
+  for (int i = 0; i < 200 || !rendered; ++i)
+  {
+    complete = complete && caller.sound().contains("state");
+  }
+
+  // With the main thread busy there is no sound, and the audio goes on.
+  std::atomic<bool> done{false};
+  std::string error;
+  std::thread reader([&] {
+    const auto answer = *getJSONFromData(caller.send("GET", "/ui/sound"));
+    error = answer["body"].value("error", "");
+    done = true;
+  });
+  rendered = false;
+  while (!rendered)
+  {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE_FALSE(done);
+  main_thread::join(reader);
+  reading = false;
+  player.join();
+  REQUIRE(complete);
+  REQUIRE(audio);
+  REQUIRE_FALSE(error.empty());
 }
 
 // ──────────────────────────────────────────────────────────────────────────────

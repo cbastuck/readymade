@@ -1,7 +1,7 @@
 # Playing a Readymade instrument from a DAW
 
-Status: planned 2026-12-20. Steps 1 to 4 are built, with the try-outs in a real
-DAW still to be done by hand; steps 5 and 6 are open. The proof of concept works: the
+Status: planned 2026-12-20. Steps 1 to 5 are built, with the try-outs in a real
+DAW still to be done by hand; step 6 is open. The proof of concept works: the
 BLANK plugin (a repository of its own, `cbastuck/blank`) streams an
 `instrument` service hosted by hkp-rt into a DAW track, over HTTP, on one
 machine (`boards/remote-instrument-demo-board.json`).
@@ -49,7 +49,7 @@ for instruments running on a server.
   board are only defaults.
 - A different sample rate reloads the plugin inside the first render request.
 - BLANK stores only address, block, buffer and enabled in the project. The sound
-  is wherever the board's `presetState` was last captured.
+  is wherever the board's `presetState` was last captured. (Until step 5.)
 - A coordinator keeps the board, not its live state. A sound edited in the
   plugin's UI on a deployed board is gone after a restart.
 
@@ -354,14 +354,12 @@ Documentation: `services/instrument.md`, `services/http.md`, a page for the boar
 - The plugin's UI is for the owner only: it runs on a browser runtime, and a member
   hosts none.
 
-**For step 5**
-
-- Setting a sample rate on the board loads the plugin again without capturing its
-  sound first, so an edit made in the plugin's UI is lost. A caller's new rate keeps it.
-
 ---
 
-## Step 5 — The sound in the project ☐
+## Step 5 — The sound in the project ◐
+
+Built 2026-12-20. Open: the same in Logic and one VST3 host, by hand, above all
+whether Logic marks the project as modified.
 
 - On `connect`, BLANK sends the sound it has for that `pluginId`. It wins over the
   board's. A new BLANK has none and takes the board's.
@@ -379,6 +377,51 @@ and version 2 is still read.
 
 **Done when** a sound edited in the plugin's UI survives saving, quitting the
 DAW, restarting the server and opening the project again.
+
+- ☑ in a host of our own: `run-sound.sh` clicks a menu in DLSMusicDevice's window on
+  a real hkp-rt, saves the project of the built Audio Unit to a file, ends both, and
+  opens it on a new server;
+- ☑ the built VST3 and Audio Unit save it, open projects of version 2, and tell the
+  host when it was edited (`run-vst3.sh`, `run-au.sh`);
+- ☐ in Logic and one VST3 host.
+
+**How it came out**
+
+| | |
+| --- | --- |
+| `sound` `{ pluginFormat, pluginId, state, sampleRate, … }` | BLANK → , the first message on a new key. No audio is asked for until it is answered `{ applied, sound }` |
+| `format` | its answer has `sound`, the revision |
+| `GET /ui/sound` | the sound, over HTTP beside the audio, only when the revision is another one |
+
+**What building it showed**
+
+- **The question "anything newer?" goes with `format`**, which is asked every second
+  anyway, so nothing has to watch the UI input. Only the sound itself is fetched over
+  HTTP.
+- **Giving the sound has to come before the audio, so it is a message on the
+  connection.** A bounce that follows the connecting has the right sound from its
+  first sample.
+- **The sound is in the processor's state, not the controller's.** The processor owns
+  the connection, and a host opens its state first, so BLANK has the sound before it
+  learns where to connect. That state is version 3 now; the controller's stays 2.
+- **A revision starts from the clock**, so a restarted server does not repeat one.
+- **Moving the pointer or pressing a button down does not count**, so a drag is
+  fetched once, when it ends. The revision goes up once more after two seconds, for
+  a plugin that takes a moment.
+- **MIDI does not count either.** A project would otherwise be modified by playing it.
+- **Taking the board's sound is no edit**, so connecting does not mark a project as
+  modified. Nor does a plugin that writes the sound it was given a little differently.
+- **The SDK's AU wrapper has no `setDirty`.** An Audio Unit has no call for it.
+  BLANK patches the wrapper to say that the saved state (`ClassInfo`) has changed
+  (`vst3sdk-auwrapper-dirty.patch`). This also covers the refused track of step 3,
+  which was never marked in an AU host.
+- **Several sounds are kept**, one for each of the last four plugins. Otherwise a
+  wrong address would replace the project's only one.
+- **The sound is read on the main thread**, as a DAW does. While that is blocked the
+  answer is a 503, and BLANK asks again.
+- A sample rate set on the board now keeps the sound (found in step 4).
+- A save within a second or two of an edit has the sound from before it. The project
+  is marked as modified afterwards.
 
 ---
 

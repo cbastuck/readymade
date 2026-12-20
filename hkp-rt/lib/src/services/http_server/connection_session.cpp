@@ -23,6 +23,10 @@ constexpr std::string_view kSignOfLife = "still there?";
 // How much a client may leave unread before nothing more is done for it.
 constexpr std::size_t kMaxUnsentBytes = 8 * 1024 * 1024;
 
+// The largest message of a connected client. The sound of a sampler that keeps
+// its samples in it takes some megabytes.
+constexpr std::size_t kMaxMessageBytes = 64 * 1024 * 1024;
+
 // A message's type is the path its pipeline is called with, below "/".
 bool isPath(const std::string& type)
 {
@@ -274,6 +278,7 @@ void ConnectionSession::accepted(const std::string& key)
       return;
     }
     self->m_connected = true;
+    self->m_ws.read_message_max(kMaxMessageBytes);
     self->send({false, json{{"type", "connected"}, {"key", key}}.dump()});
     self->read();
   });

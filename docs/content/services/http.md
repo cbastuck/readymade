@@ -427,7 +427,8 @@ of the message as the body:
 
 Answers come in the order of the messages, and a client need not wait for one
 before it sends the next. A message needs an `onRequest` pipeline: the services
-after the endpoint do not stand in for it, as they do for a request over HTTP.
+after the endpoint do not stand in for it, as they do for a request over HTTP. One
+message can have up to 64 MB.
 
 **Others are turned away.** While a client has the endpoint, a second one is
 refused by name, and a plain request gets a `409` with

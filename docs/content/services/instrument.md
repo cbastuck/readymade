@@ -33,7 +33,7 @@ While a plugin is loaded, the service tells macOS that its host is doing latency
 | `channels` | `1 \| 2` | `1` | Output layout in `FloatRingBuffer`: `1` (mono downmix) or `2` (interleaved stereo L/R) |
 | `offline` | `boolean` | `false` | Tells the plugin that nobody is waiting for its audio in real time, so it may take longer and sound better. Changing it keeps the loaded plugin, its sound and its open editor |
 | `transport` | `object` | `{ bpm: 120, beat: 0, playing: false, numerator: 4, denominator: 4 }` | Host musical context exposed to the plugin |
-| `presetState` | `string` | `""` | Base64-encoded native preset bytes (`.aupreset` XML plist for AU) |
+| `presetState` | `string` | `""` | The sound the board starts with: base64-encoded native preset bytes (`.aupreset` XML plist for AU). Editing the plugin does not change it, `capturePreset` does |
 
 These are what the board says. A caller may say otherwise for `sampleRate`, `channels`, `offline` and `transport`, see [below](#input--output); the configuration stays as it is.
 
@@ -68,7 +68,9 @@ What the instrument is being played with is in the state as `live`, apart from t
 Place `instrument` inside `http-server-subservices` (`onRequest`):
 - `POST /render` (JSON or `application/octet-stream` raw MIDI, or empty body for transport-only ticks) drains any queued MIDI, renders one block of `blockSize` frames, and responds with `200 OK` `application/octet-stream` carrying interleaved float32 PCM samples.
 - `POST /midi` (or any payload with `"render": false`) queues raw MIDI events for the next rendered block and answers `{ "queued": N, "pending": M }` without advancing audio time or emitting an extra audio block.
-- `POST /format` with `{ "sampleRate"?, "channels"?, "offline"? }` sets what the caller plays with and answers `{ pluginFormat, pluginId, pluginName, pluginVendor, latency }`. `latency` is how many frames late the plugin plays at that sample rate, as it says itself. No audio time passes, so a caller may ask between two blocks. Without a loaded plugin the answer is `{ "error": … }`.
+- `POST /format` with `{ "sampleRate"?, "channels"?, "offline"? }` sets what the caller plays with and answers `{ pluginFormat, pluginId, pluginName, pluginVendor, latency, sound }`. `latency` is how many frames late the plugin plays at that sample rate, as it says itself. `sound` is a number that is another one when the plugin's sound may have changed: after something was done in its window or to a parameter, or when the board set another one. Playing it does not count. No audio time passes, so a caller may ask between two blocks. Without a loaded plugin the answer is `{ "error": … }`.
+- `GET /ui/sound` hands out the sound as `{ pluginFormat, pluginId, sound, state }`, with `state` in base64 as in `presetState`. Rendering goes on meanwhile. Like the plugin's window it is there for everybody who has the address.
+- `POST /sound` with `{ pluginFormat, pluginId, state, sampleRate?, channels?, offline? }` gives the plugin a sound and answers `{ pluginFormat, pluginId, applied, sound, error? }`. A sound of another plugin is not applied. The board's `presetState` stays as it is.
 - On the caller side, pipe `http-client` into `audio-output` with `stream: true`, matching `sampleRate` and `channels` (`1` or `2`), for gapless Web Audio playback.
 - Every `/render` response carries the whole block rendered for that request, also when several callers render at once. They share one plugin, though: each request moves it on by a block, so two callers streaming at the same time each hear only part of what it plays. Give each caller an `instrument` of its own, or let only one in with a [`connection`](./http.md#a-connection-one-client-at-a-time) on the endpoint.
 
@@ -80,7 +82,7 @@ The BLANK plugin streams an instrument into a DAW track. One track has the instr
 "connection": { "path": "/connect", "exclusive": true }
 ```
 
-In BLANK, enter the endpoint's address without `/connect` and click *Connect*. It sends the DAW's sample rate, tempo and position with every request, so nothing of that has to be set on the board: `pluginFormat`, `pluginId` and perhaps a `presetState` are all the instrument needs. `daw-instrument-board.json` is a board for this.
+In BLANK, enter the endpoint's address without `/connect` and click *Connect*. It sends the DAW's sample rate, tempo and position with every request, so nothing of that has to be set on the board: `pluginFormat`, `pluginId` and perhaps a `presetState` to start with are all the instrument needs. `daw-instrument-board.json` is a board for this.
 
 **Being connected.** The endpoint's panel on the board names the DAW and the track, as far as the DAW tells BLANK.
 
@@ -89,6 +91,15 @@ In BLANK, enter the endpoint's address without `/connect` and click *Connect*. I
 - After a network failure BLANK reconnects by itself. The instrument is kept for it for 30 seconds.
 - *Close connection* in the endpoint's panel ends it from the board. After that, and after being refused, BLANK stays disconnected until you click *Connect*, also when the project is opened again.
 - While BLANK is connected, the endpoint answers nobody else's `/render`, so a browser that plays the same instrument falls silent.
+
+**The sound.** It is saved with the DAW's project, so it does not depend on the server or the board.
+
+- A new BLANK takes the sound it finds. From then on the project has its own: when BLANK connects, the instrument gets the project's sound before the first note, whatever the board starts with.
+- Edit it in the plugin's window, in BLANK or on the board. BLANK fetches the new one within a second or two, more for a large sound on a slow network, and tells the DAW that the project has changed. Wait for that before you save: the *Status* tab shows that there is a sound and how large it is, not which edit it is of.
+- The project keeps a sound for each of the last four plugins it was connected to, so a wrong address does not cost you one.
+- Undo in the DAW may bring an earlier sound back, if the DAW sets a plugin's whole state for that.
+- Sounds up to 32 MB can be kept. If one is larger, or the instrument does not take it, the *Status* tab says so.
+- Changes that come as MIDI from the track are not edits, as they are in the project already.
 
 **Addresses.** A server on the internet needs `https://`, with a certificate the operating system trusts for that name. `http://` works for this machine and for private networks, which is how the app's own runtime is reached. hkp-rt itself has no TLS: put a proxy in front that passes WebSockets on, and set `HKP_EXTERNAL_URL`.
 

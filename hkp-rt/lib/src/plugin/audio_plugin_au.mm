@@ -796,6 +796,7 @@ public:
 
   std::vector<uint8_t> state() override
   {
+    std::lock_guard<std::mutex> lock(m_stateMutex);
     @autoreleasepool
     {
       NSDictionary* dict = m_unit.fullStateForDocument ?: m_unit.fullState;
@@ -819,6 +820,7 @@ public:
 
   bool setState(const std::vector<uint8_t>& state) override
   {
+    std::lock_guard<std::mutex> lock(m_stateMutex);
     if (state.empty())
     {
       return false;
@@ -1030,6 +1032,7 @@ private:
   // renders with. It stays loaded, and so do its parameters and its view.
   bool reallocate(bool offline)
   {
+    std::lock_guard<std::mutex> lock(m_stateMutex);
     @autoreleasepool
     {
       m_render = nil;
@@ -1068,6 +1071,9 @@ private:
   }
 
   AUAudioUnit* m_unit = nil;
+  // The sound may be read while another thread renders, but not while the unit
+  // gives up what it renders with, and not while another sound is set.
+  std::mutex m_stateMutex;
   AURenderBlock m_render = nil;
   AUScheduleMIDIEventBlock m_midi = nil;
   AURenderPullInputBlock m_pull = nil;

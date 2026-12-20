@@ -12,7 +12,8 @@ audio comes back into the track, lined up with the others, also in a bounce.
 While a track is connected, the board shows its name and what the DAW plays with:
 sample rate, channels, tempo and time signature. Those values stay on screen after
 the track has gone, until the next one brings its own. The instrument's own window
-is beside them, so its sound can be edited here.
+is beside them, so its sound can be edited here. The track takes the edited sound
+over and saves it with the DAW's project.
 
 **Close connection** sends the track away. It stays silent until somebody clicks
 *Connect* in BLANK again.
@@ -49,8 +50,8 @@ a track is connected.
   services and choose another one in the Instrument panel, inside the endpoint.
 - The address uses port 8893. If something else has that port, change it in the
   endpoint.
-- Saving the board does not save what the DAW played with. The sound is saved
-  only once it has been captured into `presetState`.
+- The sound belongs to the DAW's project. Saving the board does not save it: the
+  board keeps the `presetState` it starts with, which only a new track takes.
 
 [Remote Instrument](../services/instrument.md#demo-boards) plays an instrument the
 same way from the browser, without a DAW.

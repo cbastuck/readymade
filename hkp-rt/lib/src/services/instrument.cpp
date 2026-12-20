@@ -3,12 +3,14 @@
 #include "../mount.h"
 
 #include <assets.h>
+#include <main_thread.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 #include <boost/beast/core/detail/base64.hpp>
 
@@ -23,6 +25,9 @@ constexpr int kMinBlockSize = 1;
 // How often a changed format is told at most. A tempo can change with every
 // block.
 constexpr auto kLiveNewsInterval = std::chrono::milliseconds(250);
+
+// How long a plugin may take to act on an edit made in its window.
+constexpr auto kSoundSettles = std::chrono::seconds(2);
 
 std::string encodePresetBase64(const std::vector<uint8_t>& bytes)
 {
@@ -227,6 +232,13 @@ bool pathEndsWith(const std::string& path, const std::string& suffix)
       && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+// Whether something done in the plugin's window may change its sound. A drag
+// counts when it ends.
+bool mayEdit(const plugin::UiInputEvent& event)
+{
+  return event.type != "mouseMove" && event.type != "mouseDown" && event.type != "keyUp";
+}
+
 bool parseBoolParam(const json& value, bool& out)
 {
   if (value.is_boolean())
@@ -382,6 +394,8 @@ bool parseTransportChanges(const json& value, std::vector<TransportChange>& chan
 
 Instrument::Instrument(const std::string& instanceId)
   : Service(instanceId, serviceId())
+  , m_soundRevision(std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count())
 {
 }
 
@@ -420,6 +434,22 @@ void Instrument::captureSoundLocked()
   {
     m_presetBytes = std::move(captured);
   }
+}
+
+void Instrument::soundMayHaveChangedLocked()
+{
+  ++m_soundRevision;
+  m_soundSettlesAt = std::chrono::steady_clock::now() + kSoundSettles;
+}
+
+int64_t Instrument::soundRevisionLocked()
+{
+  if (m_soundSettlesAt && std::chrono::steady_clock::now() >= *m_soundSettlesAt)
+  {
+    ++m_soundRevision;
+    m_soundSettlesAt.reset();
+  }
+  return m_soundRevision;
 }
 
 json Instrument::toJson(const Format& format)
@@ -558,6 +588,7 @@ json Instrument::configure(Data data)
     if (cfg && cfg->is_object())
     {
       bool needReload = false;
+      const auto wasPlugin = std::pair(m_pluginFormat, m_pluginId);
 
       if (cfg->contains("rescan") && (*cfg)["rescan"].is_boolean() && (*cfg)["rescan"].get<bool>())
       {
@@ -689,8 +720,19 @@ json Instrument::configure(Data data)
         }
       }
 
+      const bool otherPlugin = wasPlugin != std::pair(m_pluginFormat, m_pluginId);
+      const bool givesSound = cfg->contains("presetState") && (*cfg)["presetState"].is_string();
+      if (otherPlugin || givesSound)
+      {
+        soundMayHaveChangedLocked();
+      }
+
       if (needReload || (!m_pluginId.empty() && !m_plugin))
       {
+        if (!otherPlugin && !givesSound)
+        {
+          captureSoundLocked();
+        }
         reloadPluginLocked();
       }
       else if (presetUpdated && m_plugin && !m_presetBytes.empty())
@@ -788,8 +830,9 @@ std::optional<Data> Instrument::handleUiRequest(const json& envelope)
   const bool isUiParams = pathEndsWith(path, "/ui/parameters");
   const bool isUiParam  = pathEndsWith(path, "/ui/parameter");
   const bool isUiClose  = pathEndsWith(path, "/ui/close");
+  const bool isUiSound  = pathEndsWith(path, "/ui/sound");
 
-  if (!isUiInfo && !isUiFrame && !isUiInput && !isUiParams && !isUiParam && !isUiClose)
+  if (!isUiSound && !isUiInfo && !isUiFrame && !isUiInput && !isUiParams && !isUiParam && !isUiClose)
   {
     return std::nullopt;
   }
@@ -798,6 +841,7 @@ std::optional<Data> Instrument::handleUiRequest(const json& envelope)
   // capture / AppKit dispatch never blocks concurrent audio block rendering.
   plugin::AudioPluginPtr plugin;
   std::string err;
+  json sound;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_plugin && !m_pluginId.empty())
@@ -806,7 +850,17 @@ std::optional<Data> Instrument::handleUiRequest(const json& envelope)
     }
     plugin = m_plugin;
     err = m_error;
+    // Taken before the sound is read: an edit made meanwhile makes it newer.
+    sound = {
+      {"pluginFormat", m_pluginFormat},
+      {"pluginId", m_pluginId},
+      {"sound", soundRevisionLocked()},
+    };
   }
+  const auto edited = [this] {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    soundMayHaveChangedLocked();
+  };
   if (!plugin)
   {
     return Data(json{
@@ -817,6 +871,24 @@ std::optional<Data> Instrument::handleUiRequest(const json& envelope)
 
   const json query = (meta.contains("query") && meta["query"].is_object()) ? meta["query"] : json::object();
   const json body  = envelope.contains("body") ? envelope["body"] : json(nullptr);
+
+  if (isUiSound)
+  {
+    // Where a DAW reads it as well, and between two edits made in its window.
+    auto state = std::make_shared<std::vector<uint8_t>>();
+    if (!main_thread::run([plugin, state] { *state = plugin->state(); }) || state->empty())
+    {
+      return Data(json{
+        {"meta", {{"status", 503}, {"contentType", "application/json"}}},
+        {"body", {{"error", "the plugin's sound could not be read"}}},
+      });
+    }
+    sound["state"] = encodePresetBase64(*state);
+    return Data(json{
+      {"meta", {{"status", 200}, {"contentType", "application/json"}, {"headers", {{"cache-control", "no-store"}}}}},
+      {"body", std::move(sound)},
+    });
+  }
 
   if (isUiClose)
   {
@@ -880,6 +952,10 @@ std::optional<Data> Instrument::handleUiRequest(const json& envelope)
       });
     }
     const bool ok = plugin->setParameter(address, static_cast<float>(value));
+    if (ok)
+    {
+      edited();
+    }
     return Data(json{
       {"ok", ok},
       {"address", std::to_string(address)},
@@ -998,6 +1074,10 @@ std::optional<Data> Instrument::handleUiRequest(const json& envelope)
       ++dispatched;
     }
   }
+  if (dispatched > 0 && std::any_of(inputEvents.begin(), inputEvents.end(), mayEdit))
+  {
+    edited();
+  }
   const auto [w, h] = editor->size();
   return Data(json{
     {"ok", dispatched > 0},
@@ -1047,6 +1127,8 @@ Data Instrument::process(Data data)
   bool resetBeforeRender = false;
   bool shouldRender = true;
   bool describe = false;
+  bool takesSound = false;
+  json given; // the body of a request to take a sound
   std::string parseError;
   // Callers (e.g. a DAW plugin streaming from this instrument) may dictate the
   // render format per request so the remote instrument matches their clock.
@@ -1126,6 +1208,7 @@ Data Instrument::process(Data data)
         shouldRender = false;
       }
       describe = pathEndsWith(p, "/format");
+      takesSound = pathEndsWith(p, "/sound");
     }
     if (meta.contains("query"))
     {
@@ -1136,6 +1219,10 @@ Data Instrument::process(Data data)
   std::function<bool(const json&)> parseJsonPayload = [&](const json& j) -> bool {
     if (j.is_object())
     {
+      if (takesSound)
+      {
+        given = j;
+      }
       // Automatically unwrap an HTTP request envelope from http-server-subservices
       // ({ meta: { method, path, query, ... }, body?: ... }) so an endpoint can
       // pipe straight into instrument without a glue service.
@@ -1278,6 +1365,30 @@ Data Instrument::process(Data data)
     m_live.channels = requestedChannels;
   }
 
+  // POST /sound: only a plugin of the same kind can do anything with it.
+  std::vector<uint8_t> sound;
+  std::string soundProblem;
+  if (takesSound)
+  {
+    const auto text = [&given](const char* name) {
+      return given.contains(name) && given[name].is_string() ? given[name].get<std::string>() : std::string();
+    };
+    const auto decoded = decodePresetBase64(text("state"));
+    if (text("pluginFormat") != m_pluginFormat || text("pluginId") != m_pluginId)
+    {
+      soundProblem = "the sound is of another plugin";
+    }
+    else if (!decoded || decoded->empty())
+    {
+      soundProblem = "state is not valid base64";
+    }
+    else
+    {
+      sound = *decoded;
+    }
+  }
+  bool loadedWithSound = false;
+
   if (std::isfinite(requestedSampleRate)
       && requestedSampleRate >= kMinSampleRate
       && requestedSampleRate <= kMaxSampleRate
@@ -1286,11 +1397,20 @@ Data Instrument::process(Data data)
     // Keep the current sound across the sample-rate switch. One reload covers a
     // change of mode that comes with it.
     captureSoundLocked();
+    if (!sound.empty())
+    {
+      m_presetBytes = sound;
+      loadedWithSound = true;
+    }
     m_live.offline = requestedOffline.value_or(m_live.offline);
     m_live.sampleRate = requestedSampleRate;
     if (!reloadPluginLocked() || !m_plugin)
     {
       return failLocked(m_error.empty() ? "instrument: reload at new sample rate failed" : m_error);
+    }
+    if (loadedWithSound)
+    {
+      soundProblem = m_error;
     }
   }
 
@@ -1304,6 +1424,41 @@ Data Instrument::process(Data data)
     return failLocked(m_error.empty() ? "instrument: reset failed" : m_error);
   }
 
+  if (takesSound)
+  {
+    if (!sound.empty() && !loadedWithSound)
+    {
+      if (m_plugin->setState(sound))
+      {
+        m_presetBytes = std::move(sound);
+      }
+      else
+      {
+        soundProblem = "the plugin refused the sound";
+      }
+    }
+    const bool applied = soundProblem.empty();
+    if (applied)
+    {
+      // The caller has it, so there is nothing to wait for.
+      ++m_soundRevision;
+      m_soundSettlesAt.reset();
+    }
+    json answer{
+      {"pluginFormat", m_pluginFormat},
+      {"pluginId", m_pluginId},
+      {"applied", applied},
+      {"sound", soundRevisionLocked()},
+    };
+    if (!applied)
+    {
+      answer["error"] = soundProblem;
+    }
+    m_error.clear();
+    unlockAndTell();
+    return Data(answer);
+  }
+
   // POST /format: the caller has said what it plays with, and learns what it
   // plays. Only a plugin set up for that format knows its latency.
   if (describe)
@@ -1315,6 +1470,7 @@ Data Instrument::process(Data data)
       {"pluginName", m_plugin->info().name},
       {"pluginVendor", m_plugin->info().vendor},
       {"latency", m_plugin->latency()},
+      {"sound", soundRevisionLocked()},
     };
     unlockAndTell();
     return Data(answer);
