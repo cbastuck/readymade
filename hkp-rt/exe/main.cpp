@@ -134,8 +134,9 @@ int main(int argc, char **argv)
   });
   watcher.detach();
 
-  // The server runs beside the main thread, which stays free for the work that
-  // only it may do (main_thread.h). Stopping the server ends both.
+  // On macOS the server gets a thread of its own, and the main thread takes the
+  // work that only it may do (main_thread.h). Elsewhere there is no such work,
+  // and the server runs right here. Either way this returns once it has stopped.
   hkp::main_thread::serve([&]() {
     server.start(config.externalHost, config.port, config.bind);
   });

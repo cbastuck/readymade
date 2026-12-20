@@ -30,9 +30,11 @@ class App
 {
 public:
   App();
-  // Waits for the event loop's thread, so it must not run there: nothing
-  // posted to the loop may own the app. A pointer will do, since the app
-  // outlasts everything the loop runs.
+  // Joins the event loop's thread, so the app must never be destroyed on that
+  // thread: it would wait for itself. That happens when a callback given to
+  // postCallback() holds the last shared_ptr to the app, directly or through
+  // something it captures. Capture a plain App* instead; it stays valid,
+  // since the app outlasts everything the loop runs.
   ~App();
 
   // A runtime id is unique within a space, and there are two kinds. What a
