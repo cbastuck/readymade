@@ -14,26 +14,27 @@
 namespace hkp
 {
 
-// What a service runs and an edit replaces, usually the pipeline nested in it.
+// A value that configure() replaces while process() may be using it: a
+// service's settings, the pipeline nested in it, a connection it holds.
 //
-// configure() publishes another one on one thread while process() is in the
-// middle of it on another. Whoever runs it takes a view, and what the view
-// shows stays until the view is gone. What an edit replaced is freed once
-// nobody runs anything in the runtime any more, and never by a run, which may
-// be on an audio device's realtime thread (RuntimeHost::retire).
+// An edit never changes the value in place, it publishes another one. A run
+// takes a view, and what the view shows stays the same until the view is gone,
+// so a run never waits for an edit and never sees half of one. What was
+// replaced is freed once nobody runs anything in the runtime any more, and
+// never by a run, which may be on an audio device's realtime thread
+// (RuntimeHost::retire).
 //
-//   // process():
-//   const auto nested = m_pipeline.view();
+// This holds for each Published on its own. Settings that have to match each
+// other belong together in one struct.
+//
+//   // Settings
+//   const auto settings = m_settings.view();                            // process()
+//   m_settings.edit([&](Settings& next) { next.key = (*j)["key"]; });   // configure()
+//
+//   // A nested pipeline
+//   const auto nested = m_pipeline.view();                              // process()
 //   return nested ? nested->process(data) : data;
-//
-//   // configure():
-//   m_pipeline.publish(createSubRuntime(config));
-//
-// Settings a run reads are held the same way, together in one struct: a run is
-// then made with all of them from before an edit or all of them from after it.
-//
-//   // configure():
-//   m_settings.edit([&](Settings& next) { updateIfNeeded(next.key, (*j)["key"]); });
+//   m_pipeline.publish(createSubRuntime(config));                       // configure()
 template <typename T>
 class Published
 {
