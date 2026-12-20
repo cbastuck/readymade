@@ -477,6 +477,44 @@ TEST_CASE("an endpoint says in its state who is connected, and what it declared"
   REQUIRE(request(endpoint.port, http::verb::post, "/connect").status == 200);
 }
 
+TEST_CASE("an endpoint says whether its client shows the instrument's window", "[http-connection]")
+{
+  Endpoint endpoint;
+  Client client(endpoint.port);
+  client.send({{"type", "connect"}, {"label", "Track 3"}, {"showsUi", false}});
+  const auto key = client.read()->value("key", "");
+  REQUIRE(endpoint.status()["showsUi"] == false);
+
+  // Told to the board each time, and without an answer to the client.
+  client.send({{"type", "label"}, {"label", "Track 3"}, {"showsUi", true}});
+  REQUIRE(eventually([&] { return endpoint.status()["showsUi"] == true; }));
+  REQUIRE(eventually([&] {
+    return std::any_of(endpoint.host.notifications.begin(), endpoint.host.notifications.end(), [](const json& n) {
+      return n.contains("connectionStatus") && n["connectionStatus"].value("showsUi", false);
+    });
+  }));
+  client.send({{"type", "bytes"}});
+  REQUIRE(client.read() == json(3));
+
+  // What is not mentioned stays, also across a lost connection.
+  client.send({{"type", "label"}, {"label", "Bass"}});
+  REQUIRE(eventually([&] { return endpoint.status()["label"] == "Bass"; }));
+  REQUIRE(endpoint.status()["showsUi"] == true);
+  client.vanish();
+  REQUIRE(eventually([&] { return endpoint.state() == "reserved"; }));
+  Client back(endpoint.port);
+  REQUIRE(back.connect("Bass", key) == key);
+  REQUIRE(endpoint.status()["showsUi"] == true);
+
+  // The next client says for itself, or not at all.
+  back.send({{"type", "bye"}});
+  REQUIRE(eventually([&] { return endpoint.state() == "free"; }));
+  REQUIRE_FALSE(endpoint.status().contains("showsUi"));
+  Client other(endpoint.port);
+  other.connect("Track 4");
+  REQUIRE_FALSE(endpoint.status().contains("showsUi"));
+}
+
 TEST_CASE("an endpoint shuts down and starts again with a client connected", "[http-connection]")
 {
   Endpoint endpoint;

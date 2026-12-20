@@ -123,6 +123,14 @@ void ConnectionSession::handle(const json& message)
   const auto text = [&message](const char* name) {
     return message.contains(name) && message[name].is_string() ? message[name].get<std::string>() : std::string();
   };
+  const auto client = [&message, &text] {
+    EndpointClient said{text("label"), std::nullopt};
+    if (message.contains("showsUi") && message["showsUi"].is_boolean())
+    {
+      said.showsUi = message["showsUi"].get<bool>();
+    }
+    return said;
+  };
 
   if (!m_connected)
   {
@@ -133,7 +141,7 @@ void ConnectionSession::handle(const json& message)
     // Nothing more is read until it is decided; see accepted().
     m_claimed = true;
     m_timer.cancel();
-    return connection->claim(shared_from_this(), text("label"), text("key"));
+    return connection->claim(shared_from_this(), client(), text("key"));
   }
   if (type == "bye")
   {
@@ -143,7 +151,7 @@ void ConnectionSession::handle(const json& message)
   }
   if (type == "label")
   {
-    connection->rename(*this, text("label"));
+    connection->update(*this, client());
     return read();
   }
   if (type == "connect" || !isPath(type))

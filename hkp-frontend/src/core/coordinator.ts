@@ -29,6 +29,7 @@ import {
   parseMountRef,
   substituteMountsInBoard,
 } from "../runtime/board/mount";
+import type { LiveReports } from "./liveReports";
 
 /**
  * The part of a board's engine state a coordinator reads. Kept structural so
@@ -66,6 +67,9 @@ export interface BoardCoordinator {
 
 export function createBoardCoordinator(
   readState: () => CoordinatorState,
+  // Where board state is not kept up to date with what services report. A
+  // coordinator's snapshot is, and needs none.
+  live?: LiveReports,
 ): BoardCoordinator {
   /**
    * What a service on this board is currently saying.
@@ -79,9 +83,11 @@ export function createBoardCoordinator(
    */
   const getServiceState = (runtimeId: string, serviceUuid: string): unknown => {
     const segments = splitAddress(serviceUuid);
-    const root = readState().services[runtimeId]?.find(
-      (svc) => svc.uuid === (segments.length > 1 ? segments[0] : serviceUuid),
+    const rootUuid = segments.length > 1 ? segments[0] : serviceUuid;
+    const stored = readState().services[runtimeId]?.find(
+      (svc) => svc.uuid === rootUuid,
     )?.state;
+    const root = live?.over(runtimeId, rootUuid, stored) ?? stored;
     return segments.length > 1
       ? resolveNestedState(root, segments.slice(1))
       : root;

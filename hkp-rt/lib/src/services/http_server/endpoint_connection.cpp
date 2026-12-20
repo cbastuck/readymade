@@ -61,6 +61,12 @@ std::string tidyLabel(const std::string& given)
   return label.empty() ? "another client" : label;
 }
 
+// `known` with what the client says now. What it does not mention stays.
+EndpointClient tidyClient(const EndpointClient& given, const EndpointClient& known = {})
+{
+  return {tidyLabel(given.label), given.showsUi ? given.showsUi : known.showsUi};
+}
+
 double secondsSince(std::chrono::steady_clock::time_point then)
 {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - then).count();
@@ -128,10 +134,10 @@ std::string EndpointConnection::reason() const
 {
   if (m_holder->session)
   {
-    return "in use by \"" + m_holder->label + "\"";
+    return "in use by \"" + m_holder->client.label + "\"";
   }
   const double left = std::chrono::duration<double>(m_times.reservation).count() - secondsSince(m_holder->since);
-  return "reserved for \"" + m_holder->label + "\" for another "
+  return "reserved for \"" + m_holder->client.label + "\" for another "
     + std::to_string(std::max(1, static_cast<int>(std::ceil(left)))) + " s";
 }
 
@@ -149,22 +155,27 @@ nlohmann::json EndpointConnection::describe() const
     // With a label, so that whoever shows it stops showing the last one.
     return {{"state", "free"}, {"label", ""}};
   }
-  return {
+  nlohmann::json status{
     {"state", m_holder->session ? "connected" : "reserved"},
-    {"label", m_holder->label},
+    {"label", m_holder->client.label},
     {"seconds", std::round(secondsSince(m_holder->since) * 10.0) / 10.0},
   };
+  if (m_holder->client.showsUi)
+  {
+    status["showsUi"] = *m_holder->client.showsUi;
+  }
+  return status;
 }
 
 void EndpointConnection::claim(const std::shared_ptr<ConnectionSession>& session,
-                               const std::string& label, const std::string& key)
+                               const EndpointClient& client, const std::string& key)
 {
   Then then;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_holder)
     {
-      Holder holder{drawKey(), tidyLabel(label), nullptr, Clock::now()};
+      Holder holder{drawKey(), tidyClient(client), nullptr, Clock::now()};
       if (holder.key.empty())
       {
         then.push_back([session] { session->close(1011, "no key could be drawn"); });
@@ -181,7 +192,7 @@ void EndpointConnection::claim(const std::shared_ptr<ConnectionSession>& session
     }
     else
     {
-      m_holder->label = tidyLabel(label);
+      m_holder->client = tidyClient(client, m_holder->client);
       if (!m_holder->session)
       {
         take(session, then);
@@ -265,16 +276,20 @@ void EndpointConnection::refuse(const std::shared_ptr<ConnectionSession>& sessio
   then.push_back([session, code, reason = reason()] { session->close(code, reason); });
 }
 
-void EndpointConnection::rename(const ConnectionSession& session, const std::string& label)
+void EndpointConnection::update(const ConnectionSession& session, const EndpointClient& client)
 {
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    const auto tidy = tidyLabel(label);
-    if (!m_holder || m_holder->session.get() != &session || m_holder->label == tidy)
+    if (!m_holder || m_holder->session.get() != &session)
     {
       return;
     }
-    m_holder->label = tidy;
+    const auto tidy = tidyClient(client, m_holder->client);
+    if (m_holder->client == tidy)
+    {
+      return;
+    }
+    m_holder->client = tidy;
   }
   m_onChanged();
 }

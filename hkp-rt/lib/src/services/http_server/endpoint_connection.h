@@ -35,18 +35,29 @@ struct EndpointConnectionConfig
 std::optional<EndpointConnectionConfig> parseEndpointConnectionConfig(const nlohmann::json& value,
                                                                       std::string& problem);
 
+// What a client says about itself.
+struct EndpointClient
+{
+  std::string label;
+  // Whether it shows the window of what it is connected to, for a board that
+  // shows the same one. Nothing from a client that does not say.
+  std::optional<bool> showsUi;
+
+  bool operator==(const EndpointClient&) const = default;
+};
+
 // The one client an endpoint belongs to while it is connected.
 //
 // A client opens a WebSocket on the connection's path and says who it is:
 //
-//     { "type": "connect", "label": "Logic Pro – Track 3", "key"?: "…" }
+//     { "type": "connect", "label": "Logic Pro – Track 3", "key"?: "…", "showsUi"?: false }
 //
 // and is answered `{ "type": "connected", "key": "…" }`, or the socket is closed
 // with a code saying why. From then on each message `{ "type": "render", … }`
 // is answered in order, without waiting for the answer to the one before: what
 // is bytes in a binary frame, everything else as
-// `{ "type": "answer", "body": … }`. `{ "type": "label", "label" }` renames the
-// client and `{ "type": "bye" }` frees the endpoint, neither with an answer.
+// `{ "type": "answer", "body": … }`. `{ "type": "label", "label", "showsUi"? }` says
+// anew who the client is and `{ "type": "bye" }` frees the endpoint, neither with an answer.
 //
 // The key is for getting back in after the network dropped. Without a `bye` the
 // endpoint stays reserved for it for a while. Where the old socket still looks
@@ -90,7 +101,7 @@ public:
 
   // Who has the endpoint, as a reason to turn somebody else away.
   std::optional<std::string> occupiedBy() const;
-  // `{ state: "free" | "connected" | "reserved", label, seconds? }`
+  // `{ state: "free" | "connected" | "reserved", label, seconds?, showsUi? }`
   nlohmann::json describe() const;
 
   // Ends the connection or the reservation; its key is void.
@@ -106,16 +117,16 @@ private:
   struct Holder
   {
     std::string key;
-    std::string label;
+    EndpointClient client;
     std::shared_ptr<ConnectionSession> session; // none while it is reserved
     Clock::time_point since;                    // connected, or dropped
   };
 
   // ── Called by a session, on its strand ──────────────────────────────────
-  void claim(const std::shared_ptr<ConnectionSession>& session, const std::string& label,
+  void claim(const std::shared_ptr<ConnectionSession>& session, const EndpointClient& client,
              const std::string& key);
   void signOfLife(const std::shared_ptr<ConnectionSession>& contender, bool given);
-  void rename(const ConnectionSession& session, const std::string& label);
+  void update(const ConnectionSession& session, const EndpointClient& client);
   // The session has ended, with a `bye` or without.
   void ended(const ConnectionSession& session, bool freed);
 

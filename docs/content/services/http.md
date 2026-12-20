@@ -420,9 +420,9 @@ of the message as the body:
 
 | Message | Answer |
 |---|---|
-| `{ "type": "connect", "label": "Logic Pro – Track 3", "key"? }` | `{ "type": "connected", "key": "…" }`, or the socket is closed |
+| `{ "type": "connect", "label": "Logic Pro – Track 3", "key"?, "showsUi"? }` | `{ "type": "connected", "key": "…" }`, or the socket is closed |
 | `{ "type": "render", … }`, any other type | bytes as one binary frame, anything else as `{ "type": "answer", "body": …, "status"? }` |
-| `{ "type": "label", "label": "…" }` | none; the client has another name now |
+| `{ "type": "label", "label": "…", "showsUi"? }` | none; the client has another name now, or shows something else |
 | `{ "type": "bye" }` | none; the endpoint is free at once |
 
 Answers come in the order of the messages, and a client need not wait for one
@@ -448,8 +448,10 @@ sign of life, and the one with the key replaces it after two seconds without one
 The panel shows who is connected, with a **Close connection** button. Anything
 else can do the same by configuring `{ "closeConnection": true }`, which also ends
 a reservation. The state reports `connectionStatus`:
-`{ "state": "free" | "connected" | "reserved", "label": "…", "seconds"? }`, with an
-empty `label` while it is free. It is [not saved](../board-json.md#state-is-a-report-not-a-form)
+`{ "state": "free" | "connected" | "reserved", "label": "…", "seconds"?, "showsUi"? }`,
+with an empty `label` while it is free. `showsUi` is whether the client shows the
+window of what it is connected to, and is there only if the client says so.
+[Remote Plugin UI](./instrument.md#remote-plugin-ui) goes by it. It is [not saved](../board-json.md#state-is-a-report-not-a-form)
 with the board. Setting `connection` to `null` ends the connection as well.
 
 Without `connection` nothing of this applies, and a request to the connection's

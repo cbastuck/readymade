@@ -108,7 +108,23 @@ export function mapPointerToPlugin(
   };
 }
 
+/** How often to look whether the endpoint's client shows the plugin's UI. */
+const FOLLOW_MS = 250;
+
+/**
+ * The plugin's UI, as a picture that is fetched again and again.
+ *
+ * Capturing it costs the runtime a lot more than playing does. So while a DAW
+ * plays the instrument, the picture is live when the DAW shows the plugin's UI
+ * itself: the endpoint says so in `connectionStatus.showsUi`. Each time that
+ * changes it decides anew, and the board's own `active` (the Live/Pause button)
+ * does in between. Only `active` is saved with the board.
+ */
 class RemotePluginUI extends ServiceBase<State> {
+  private followTimer: ReturnType<typeof setInterval> | null = null;
+  // What the client said last, and whether that is what counts.
+  private clientShowsUi: boolean | undefined;
+  private followed: boolean | undefined;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private refreshSoonTimer: ReturnType<typeof setTimeout> | null = null;
   private frameInFlight = false;
@@ -140,8 +156,50 @@ class RemotePluginUI extends ServiceBase<State> {
     return resolveBaseUrl(
       this.state.url,
       this.state.__hkpMount,
-      (this.app as any).coordinator,
+      this.app.coordinator,
     );
+  }
+
+  private isLive(): boolean {
+    return this.followed ?? this.state.active;
+  }
+
+  /**
+   * Reads from the board and asks nobody. A client that leaves or does not say
+   * changes nothing: what it said last stands.
+   */
+  private followClient() {
+    const ref = parseMountRef(this.state.url) ?? parseMountRef(this.state.__hkpMount);
+    const coordinator = this.app.coordinator;
+    if (!ref || !coordinator) {
+      return;
+    }
+    const endpoint = coordinator.getServiceState(
+      ref.runtimeId,
+      ref.serviceUuid,
+    ) as { connectionStatus?: { showsUi?: unknown } } | null | undefined;
+    const shows = endpoint?.connectionStatus?.showsUi;
+    if (typeof shows !== "boolean") {
+      // Whoever connects next decides, also if it says the same.
+      this.clientShowsUi = undefined;
+      return;
+    }
+    if (shows === this.clientShowsUi) {
+      return;
+    }
+    this.clientShowsUi = shows;
+    const wasLive = this.isLive();
+    this.followed = shows;
+    if (shows !== wasLive) {
+      this.app.notify(this, { active: shows });
+      this.syncPolling(false);
+    }
+  }
+
+  private startFollowing() {
+    if (!this.followTimer && !this.destroyed) {
+      this.followTimer = setInterval(() => this.followClient(), FOLLOW_MS);
+    }
   }
 
   configure(config: any) {
@@ -191,10 +249,14 @@ class RemotePluginUI extends ServiceBase<State> {
       this.app.notify(this, { quality: this.state.quality });
     }
 
-    if (typeof config.active === "boolean" && config.active !== this.state.active) {
+    if (typeof config.active === "boolean") {
+      const wasLive = this.isLive();
       this.state.active = config.active;
-      this.app.notify(this, { active: config.active });
-      pollChanged = true;
+      this.followed = undefined;
+      if (config.active !== wasLive) {
+        this.app.notify(this, { active: config.active });
+        pollChanged = true;
+      }
     }
 
     if (config.command && typeof config.command === "object") {
@@ -222,6 +284,13 @@ class RemotePluginUI extends ServiceBase<State> {
       }
     }
 
+    this.startFollowing();
+    if (endpointChanged) {
+      // Before the first picture, which the client may not want taken.
+      this.clientShowsUi = undefined;
+      this.followed = undefined;
+      this.followClient();
+    }
     if (endpointChanged || pollChanged) {
       this.syncPolling(endpointChanged);
     }
@@ -229,7 +298,7 @@ class RemotePluginUI extends ServiceBase<State> {
 
   private syncPolling(fetchMeta: boolean) {
     this.stopPolling();
-    if (!this.state.active || this.destroyed) {
+    if (!this.isLive() || this.destroyed) {
       return;
     }
 
@@ -292,6 +361,7 @@ class RemotePluginUI extends ServiceBase<State> {
     const resolved = this.baseUrl();
     this.app.notify(this, {
       ...this.state,
+      active: this.isLive(),
       ...(resolved ? { [MOUNT_FIELD]: resolved } : {}),
       frameUrl: this.currentFrameUrl,
       width: this.width,
@@ -442,6 +512,7 @@ class RemotePluginUI extends ServiceBase<State> {
 
   async closeRemoteEditor(): Promise<void> {
     this.state.active = false;
+    this.followed = undefined;
     this.stopPolling();
     this.app.notify(this, { active: false });
     const base = this.baseUrl();
@@ -467,6 +538,10 @@ class RemotePluginUI extends ServiceBase<State> {
   destroy() {
     this.destroyed = true;
     this.stopPolling();
+    if (this.followTimer) {
+      clearInterval(this.followTimer);
+      this.followTimer = null;
+    }
     if (this.currentFrameUrl) {
       URL.revokeObjectURL(this.currentFrameUrl);
       this.currentFrameUrl = null;

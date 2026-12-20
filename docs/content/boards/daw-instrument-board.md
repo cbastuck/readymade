@@ -42,6 +42,10 @@ There is no clock and no audio output: the DAW asks, and the DAW plays.
 to it. It goes through the same endpoint, which keeps answering under `/ui` while
 a track is connected.
 
+While a track is connected, the picture is live only while BLANK's *Plugin UI* tab
+is open, because capturing it costs more than playing. **Live UI** starts it here
+[whatever BLANK shows](../services/instrument.md#remote-plugin-ui).
+
 ## Before you run it
 
 - It needs the Readymade app on macOS, and BLANK in the DAW. DAW and app can be on

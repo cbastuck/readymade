@@ -132,6 +132,13 @@ The same `http-server-subservices` endpoint also exposes the hosted Audio Unit's
 
 Use the browser `Remote Plugin UI` service (`hookup.to/service/remote-plugin-ui`) pointed at `hkp-mount://<runtime>/<endpoint>` (or the direct endpoint URL) to view and interact with the remote plugin UI and its parameter sliders in real time.
 
+Capturing the window costs the runtime far more than playing does. So while BLANK is connected, the board captures it only while BLANK shows it too:
+
+- It stops when you leave BLANK's *Plugin UI* tab or close BLANK's window, and starts again when you open the tab. BLANK connects without showing it, so it stops then as well.
+- **Pause UI** / **Live UI** on the board does the same by hand, until BLANK's tab is opened or left the next time. Use it to edit the sound on the board.
+- When BLANK disconnects, the picture stays as it is.
+- The board saves only what was chosen with the button. A BLANK that is too old to say what it shows leaves everything to the button.
+
 ## Demo boards
 
 - `instrument-demo-board.json` — play notes on Apple's built-in `DLSMusicDevice` hosted on `hkp-rt` and hear each rendered block in the browser.

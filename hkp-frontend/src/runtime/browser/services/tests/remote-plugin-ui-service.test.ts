@@ -168,3 +168,87 @@ describe("RemotePluginUI service", () => {
     svc.destroy();
   });
 });
+
+describe("following the client of the endpoint", () => {
+  const frames = () =>
+    fetchMock.mock.calls.filter(([url]) => url.includes("/ui/frame")).length;
+
+  function connected(active = true) {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(
+      async () => new Response("{}", { status: 200 }),
+    );
+    let connectionStatus: Record<string, unknown> = { state: "free" };
+    const { svc, app } = createService();
+    (app as any).coordinator = {
+      resolveMountUrl: () => "http://127.0.0.1:8893",
+      getServiceState: (runtimeId: string, serviceUuid: string) =>
+        runtimeId === "host" && serviceUuid === "endpoint"
+          ? { connectionStatus }
+          : undefined,
+    };
+    svc.configure({ url: "hkp-mount://host/endpoint", active });
+    return {
+      svc,
+      app,
+      /** Frames fetched in the second after the endpoint reports this. */
+      after: async (status: Record<string, unknown>) => {
+        connectionStatus = status;
+        await vi.advanceTimersByTimeAsync(300);
+        const before = frames();
+        await vi.advanceTimersByTimeAsync(1000);
+        return frames() - before;
+      },
+    };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("captures only while the client shows the plugin's UI", async () => {
+    const { svc, app, after } = connected();
+    expect(await after({ state: "free" })).toBeGreaterThan(0);
+    expect(await after({ state: "connected", showsUi: false })).toBe(0);
+    expect(app.notify).toHaveBeenLastCalledWith(svc, { active: false });
+    expect(await after({ state: "connected", showsUi: true })).toBeGreaterThan(0);
+    expect(await after({ state: "connected", showsUi: false })).toBe(0);
+    // Leaving is no reason to start again.
+    expect(await after({ state: "free" })).toBe(0);
+    svc.destroy();
+  });
+
+  it("leaves the board's own setting, which is what is saved", async () => {
+    const { svc, after } = connected();
+    await after({ state: "connected", showsUi: false });
+    expect((await svc.getConfiguration()).active).toBe(true);
+    svc.destroy();
+
+    const paused = connected(false);
+    expect(
+      await paused.after({ state: "connected", showsUi: true }),
+    ).toBeGreaterThan(0);
+    expect((await paused.svc.getConfiguration()).active).toBe(false);
+    paused.svc.destroy();
+  });
+
+  it("lets the button decide until the client changes its mind", async () => {
+    const { svc, after } = connected();
+    const hidden = { state: "connected", showsUi: false };
+    await after(hidden);
+    svc.configure({ active: true });
+    expect(await after(hidden)).toBeGreaterThan(0);
+    await after({ state: "connected", showsUi: true });
+    expect(await after(hidden)).toBe(0);
+    svc.destroy();
+  });
+
+  it("goes by the button alone with a client that does not say", async () => {
+    const { svc, after } = connected();
+    expect(await after({ state: "connected" })).toBeGreaterThan(0);
+    svc.configure({ active: false });
+    expect(await after({ state: "connected" })).toBe(0);
+    svc.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

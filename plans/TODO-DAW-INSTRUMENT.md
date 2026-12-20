@@ -209,9 +209,9 @@ refused, otherwise a second caller still moves the instrument on.
 
 | Message | Direction | |
 | --- | --- | --- |
-| `connect` `{ label, key? }` | BLANK → | who is asking, e.g. "Logic – Track 3" |
+| `connect` `{ label, key?, showsUi? }` | BLANK → | who is asking, e.g. "Logic – Track 3", and whether its Plugin UI tab is open |
 | `connected` `{ key }` | → BLANK | or closed with *in use by "Track 3"* |
-| `label` `{ label }` | BLANK → | the track was renamed; no answer |
+| `label` `{ label, showsUi? }` | BLANK → | the track was renamed, or the tab opened or left; no answer |
 | `format` `{ sampleRate, channels, offline }` | BLANK → | answered with plugin name and latency |
 | `render` `{ frameCount, sampleRate, channels, offline, transport, transportChanges?, midi, reset? }` | BLANK → | answered with one binary frame of float32 |
 | `answer` `{ body, status? }` | → BLANK | an answer that is not bytes, e.g. an error |

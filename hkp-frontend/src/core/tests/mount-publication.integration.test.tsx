@@ -118,3 +118,45 @@ describe("handing mount addresses to remote services", () => {
     expect(configureService).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("what a remote service reports live", () => {
+  it("is what the board's coordinator answers with, without a board change", async () => {
+    const targets: Array<(uuid: string, report: unknown) => void> = [];
+    const state = boardState();
+    (state.services["endpoint-node"][0] as any).state.__hkpLive = [
+      "connectionStatus",
+    ];
+    (state.scopes["endpoint-node"] as any).registerReportTarget = (
+      target: (uuid: string, report: unknown) => void,
+    ) => {
+      targets.push(target);
+      return () => {};
+    };
+    let ctx: BoardContextState | null = null;
+    render(
+      <BoardProvider
+        user={null}
+        boardName="live-board"
+        initialState={state}
+        runtimeApis={{}}
+        onRemoveRuntime={vi.fn(async () => {})}
+      >
+        <ContextProbe onChange={(next) => (ctx = next)} />
+      </BoardProvider>,
+    );
+    await waitFor(() => expect(targets.length).toBeGreaterThan(0));
+    const before = (ctx as unknown as BoardContextState).services;
+
+    act(() =>
+      targets[targets.length - 1]("echo-server", {
+        connectionStatus: { state: "connected", showsUi: false },
+      }),
+    );
+
+    const now = ctx as unknown as BoardContextState;
+    expect(
+      now.coordinator.getServiceState("endpoint-node", "echo-server"),
+    ).toMatchObject({ connectionStatus: { showsUi: false } });
+    expect(now.services).toBe(before);
+  });
+});

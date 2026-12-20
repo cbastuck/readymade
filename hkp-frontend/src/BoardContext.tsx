@@ -35,6 +35,7 @@ import {
   BoardCoordinator,
   createBoardCoordinator,
 } from "./core/coordinator";
+import { LiveReports } from "./core/liveReports";
 import {
   configureKey,
   pendingMountConfigures,
@@ -519,10 +520,12 @@ const BoardProvider = forwardRef<BoardProviderHandle, Props>(
     // and this browser is then a participant rather than the owner. One local
     // instance for the provider's lifetime, reading through the ref so the
     // services and hosts it is handed to always see current state.
+    const liveReportsRef = useRef(new LiveReports());
     const localCoordinatorRef = useRef<BoardCoordinator | null>(null);
     if (!localCoordinatorRef.current) {
       localCoordinatorRef.current = createBoardCoordinator(
         () => providerStateRef.current,
+        liveReportsRef.current,
       );
     }
     const coordinator = coordinatorProp ?? localCoordinatorRef.current;
@@ -1152,6 +1155,7 @@ const BoardProvider = forwardRef<BoardProviderHandle, Props>(
     useEffect(() => {
       const unregister = Object.entries(scopes).map(([runtimeId, scope]) =>
         scope.registerReportTarget?.((serviceUuid, report) => {
+          liveReportsRef.current.take(runtimeId, serviceUuid, report);
           const current = providerStateRef.current.services;
           if (
             withReportedMount(current, runtimeId, serviceUuid, report) !==
@@ -1163,9 +1167,15 @@ const BoardProvider = forwardRef<BoardProviderHandle, Props>(
           }
         }),
       );
+      const live = liveReportsRef.current;
       return () => {
         for (const release of unregister) {
           release?.();
+        }
+        for (const runtimeId of Object.keys(scopes)) {
+          if (providerStateRef.current.scopes[runtimeId] !== scopes[runtimeId]) {
+            live.forget(runtimeId);
+          }
         }
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps

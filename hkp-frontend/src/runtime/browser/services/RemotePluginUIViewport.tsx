@@ -289,9 +289,11 @@ export default function RemotePluginUIViewport({ state, configure }: Props) {
               color: "#e5e7eb",
             }}
           >
-            {resolvedUrl
-              ? "Waiting for plugin UI frame…"
-              : "Waiting for remote instrument endpoint…"}
+            {!resolvedUrl
+              ? "Waiting for remote instrument endpoint…"
+              : state.active
+                ? "Waiting for plugin UI frame…"
+                : "Paused. Click Live UI to see the plugin."}
           </div>
         )}
       </div>
