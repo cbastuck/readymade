@@ -35,6 +35,10 @@
  * `offline`, and describes tempo changes and jumps inside a block with
  * `transportChanges`, so one call may cover several of its own blocks.
  *
+ * A caller that lines the audio up with something else first sends its format to
+ * `/format`. The answer names the plugin and says how many frames late it plays,
+ * and no audio time passes.
+ *
  * Calls with no MIDI input (Undefined, Null, empty JSON, or transport-only
  * ticks) still render a full block so self-generating instruments,
  * arpeggiators, and note release tails work cleanly.

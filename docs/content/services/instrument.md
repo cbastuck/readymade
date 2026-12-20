@@ -64,12 +64,23 @@ Accepted raw MIDI inputs:
 Place `instrument` inside `http-server-subservices` (`onRequest`):
 - `POST /render` (JSON or `application/octet-stream` raw MIDI, or empty body for transport-only ticks) drains any queued MIDI, renders one block of `blockSize` frames, and responds with `200 OK` `application/octet-stream` carrying interleaved float32 PCM samples.
 - `POST /midi` (or any payload with `"render": false`) queues raw MIDI events for the next rendered block and answers `{ "queued": N, "pending": M }` without advancing audio time or emitting an extra audio block.
+- `POST /format` with `{ "sampleRate"?, "channels"?, "offline"? }` sets what the caller plays with and answers `{ pluginFormat, pluginId, pluginName, pluginVendor, latency }`. `latency` is how many frames late the plugin plays at that sample rate, as it says itself. No audio time passes, so a caller may ask between two blocks. Without a loaded plugin the answer is `{ "error": … }`.
 - On the caller side, pipe `http-client` into `audio-output` with `stream: true`, matching `sampleRate` and `channels` (`1` or `2`), for gapless Web Audio playback.
 - Every `/render` response carries the whole block rendered for that request, also when several callers render at once. They share one plugin, though: each request moves it on by a block, so two callers streaming at the same time each hear only part of what it plays. Stop the board's own stream while a DAW is playing the instrument, or give each caller an `instrument` of its own.
 
 ### Playing it from a DAW
 
 The BLANK plugin streams an instrument into a DAW track. It sends the DAW's sample rate, tempo and position with every request, so nothing of that has to be set on the board.
+
+**Latency.** A note needs time to get to the instrument and back. BLANK tells the DAW how long, and the DAW plays the track that much earlier, so it lines up with the others to the sample. It is the sum of BLANK's buffer, one request block, two blocks of the DAW and the latency of the hosted plugin. The *Status* tab shows it in milliseconds.
+
+- It does not change when the network gets slower, because a DAW may interrupt playback to take another value. BLANK reports a new one after connecting, for another plugin or sample rate, and for other settings.
+- A plugin that changes its own latency while it plays, for instance when its oversampling is switched on, is heard late by the difference until you click *Reconnect / Apply*.
+- A note played live is heard that much later, whatever the DAW does. A smaller buffer is the way to shorten it.
+
+The buffer has to be larger than about twice the round trip, or there are gaps. BLANK watches the connection for three seconds and then suggests a buffer on the *Status* tab if another one fits better.
+
+BLANK only connects once the DAW processes audio. A DAW that leaves a stopped track alone hears of the plugin's latency when playback starts, so play a project for a moment after opening it and before bouncing it.
 
 **Bouncing.** When the DAW says that it renders offline, BLANK waits for the audio instead of filling in silence, and sends `offline: true`. It begins every bounce with a `reset`, so what was played before does not get into the file, and it asks in requests of one fixed size, so that an instrument that plays the same thing twice also gives the same file twice.
 

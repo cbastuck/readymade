@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "click_instrument.h"
 #include "deadlock_watchdog.h"
 
 #include <boost/asio/connect.hpp>
@@ -680,6 +681,73 @@ TEST_CASE("http-server-subservices serves a remote instrument over HTTP with raw
     "application/json", "{}");
   REQUIRE(stereoReply.status == 200);
   REQUIRE(stereoReply.body.size() == 256 * 2 * sizeof(float));
+
+  server->configure(Data(json{{"bypass", true}}));
+}
+
+TEST_CASE("an instrument tells a caller how late its plugin plays", "[instrument][au][latency]")
+{
+  registerClickInstrument();
+  nested_fixture::NestedHost host;
+  auto inst = std::make_shared<Instrument>("inst");
+  host.instances["inst"] = inst;
+  auto server = std::make_shared<HttpServerSubservices>("latency-http");
+  host.addService(server);
+  server->configure(Data(json{
+    {"port", 0},
+    {"bypass", false},
+    {"onRequest", json::array({json{
+      {"instanceId", "inst"},
+      {"serviceId", "instrument"},
+      {"state", {{"pluginId", kClickInstrumentId}, {"channels", 1}}},
+    }})},
+  }));
+  const auto port = server->getState()["port"].get<unsigned short>();
+  const auto post = [&](const std::string& path, const json& body) {
+    return sendHttpRequest(port, "POST", path, "application/json", body.dump());
+  };
+  const auto clicks = [](const std::vector<float>& samples) {
+    std::vector<int> at;
+    for (std::size_t i = 0; i < samples.size(); ++i)
+    {
+      if (samples[i] != 0.0f)
+      {
+        at.push_back(static_cast<int>(i));
+      }
+    }
+    return at;
+  };
+  const json note = json::array({json{{"frame", 100}, {"bytes", json::array({0x90, 60, 100})}}});
+
+  for (const int rate : {48000, 96000})
+  {
+    const auto reply = post("/format", {{"sampleRate", rate}, {"channels", 2}, {"offline", false}});
+    REQUIRE(reply.status == 200);
+    const auto format = json::parse(reply.body);
+    INFO(format.dump());
+    const int latency = format["latency"];
+    REQUIRE(latency == rate / 100);
+    REQUIRE(format["pluginFormat"] == "au");
+    REQUIRE(format["pluginId"] == kClickInstrumentId);
+    REQUIRE(inst->getState()["sampleRate"] == static_cast<double>(rate));
+    REQUIRE(inst->getState()["channels"] == 2);
+
+    // What it says is what it does.
+    const auto audio = bytesToFloats(post("/render", {{"frameCount", 2048}, {"midi", note}}).body);
+    REQUIRE(audio.size() == 2048 * 2);
+    REQUIRE(clicks(audio) == std::vector<int>{(100 + latency) * 2, (100 + latency) * 2 + 1});
+  }
+
+  // Asking between two blocks takes nothing away from them.
+  bytesToFloats(post("/render", {{"channels", 1}, {"frameCount", 512}, {"midi", note}}).body);
+  REQUIRE(json::parse(post("/format", json::object()).body)["latency"] == 960);
+  const auto next = bytesToFloats(post("/render", {{"frameCount", 1024}}).body);
+  REQUIRE(clicks(next) == std::vector<int>{100 + 960 - 512});
+
+  inst->configure(Data(json{{"pluginId", ""}}));
+  const auto none = json::parse(post("/format", {{"sampleRate", 48000}}).body);
+  REQUIRE(none.contains("error"));
+  REQUIRE_FALSE(none.contains("latency"));
 
   server->configure(Data(json{{"bypass", true}}));
 }

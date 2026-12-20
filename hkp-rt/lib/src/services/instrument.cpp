@@ -999,6 +999,7 @@ Data Instrument::process(Data data)
   std::vector<plugin::RawMidiEvent> events;
   bool resetBeforeRender = false;
   bool shouldRender = true;
+  bool describe = false;
   std::string parseError;
   // Callers (e.g. a DAW plugin streaming from this instrument) may dictate the
   // render format per request so the remote instrument matches their clock.
@@ -1077,6 +1078,7 @@ Data Instrument::process(Data data)
       {
         shouldRender = false;
       }
+      describe = pathEndsWith(p, "/format");
     }
     if (meta.contains("query"))
     {
@@ -1253,6 +1255,20 @@ Data Instrument::process(Data data)
   if (resetBeforeRender && (!resetLocked() || !m_plugin))
   {
     return failLocked(m_error.empty() ? "instrument: reset failed" : m_error);
+  }
+
+  // POST /format: the caller has said what it plays with, and learns what it
+  // plays. Only a plugin set up for that format knows its latency.
+  if (describe)
+  {
+    m_error.clear();
+    return Data(json{
+      {"pluginFormat", m_pluginFormat},
+      {"pluginId", m_pluginId},
+      {"pluginName", m_plugin->info().name},
+      {"pluginVendor", m_plugin->info().vendor},
+      {"latency", m_plugin->latency()},
+    });
   }
 
   // Enqueue-only path (e.g. POST /midi or { midi: [...], render: false }):

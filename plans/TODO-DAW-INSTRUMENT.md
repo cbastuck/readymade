@@ -1,7 +1,7 @@
 # Playing a Readymade instrument from a DAW
 
-Status: planned 2026-12-20. Step 1 is built, with the bounces in a real DAW still
-to be done by hand; steps 2–6 are open. The proof of concept works: the
+Status: planned 2026-12-20. Steps 1 and 2 are built, with the try-outs in a real
+DAW still to be done by hand; steps 3–6 are open. The proof of concept works: the
 BLANK plugin (a repository of its own, `cbastuck/blank`) streams an
 `instrument` service hosted by hkp-rt into a DAW track, over HTTP, on one
 machine (`boards/remote-instrument-demo-board.json`).
@@ -49,8 +49,6 @@ for instruments running on a server.
   board are only defaults, but they are reported as state, so a saved board
   records the last session's tempo and beat.
 - A different sample rate reloads the plugin inside the first render request.
-- BLANK reports its own buffering as latency, without the hosted plugin's, and
-  never tells the host when the value changes.
 - BLANK's HTTP client is written on plain sockets and has no TLS at all; an
   `https://` address is refused while parsing.
 - BLANK stores only address, block, buffer and enabled in the project. The sound
@@ -135,7 +133,9 @@ host to the client, and against hkp-rt with Apple's DLSMusicDevice.
 
 ---
 
-## Step 2 — Latency ☐
+## Step 2 — Latency ◐
+
+Built 2026-12-20. Open: the click in Logic and one VST3 host, by hand.
 
 Yes, this is possible. What is reported:
 
@@ -148,7 +148,7 @@ safety buffer is what absorbs it: it has to be larger than the round trip plus
 its jitter, and is the number that gets reported.
 
 - `instrument` already knows its plugin's latency and reports it in its state.
-  It goes into the answer to `format` (step 4).
+  It goes into the answer to `format` (step 3).
 - BLANK adds it and tells the host with `restartComponent(kLatencyChanged)`,
   from the controller. The status the processor already broadcasts carries
   `latencySamples`.
@@ -162,6 +162,47 @@ still heard that much later. BLANK shows the total in milliseconds.
 
 **Done when** a click played by the instrument lines up with a click on another
 track to the sample, with a hosted plugin that has latency of its own.
+
+- ☑ in hosts of our own: the client against a fake instrument, the built Audio
+  Unit in `run-au.sh`, and `instrument` with an Audio Unit made for the test,
+  which plays a click 10 ms late and says so;
+- ☐ in Logic and one VST3 host.
+
+**What building it showed**
+
+- **`format` goes over HTTP until step 3**, as `POST /format` on the instrument,
+  with the body and the answer planned for the message. Step 3 only has to move it
+  to the socket. The body has no `maxFrames`: the instrument takes any size.
+- **The SDK's AU wrapper does not tell the host.** It uses a call that only
+  delivers parameter changes, so an Audio Unit host never heard of a new latency.
+  BLANK patches that (`vst3sdk-auwrapper-latency.patch`).
+- **The same patch lets the wrapper set up for offline** when the host had said so
+  before initializing. Larger blocks for a bounce no longer change the latency
+  there. A host that initializes first and says offline afterwards still changes
+  it, and has to ask again.
+- **The host is told once per value**, never during a bounce, and not at all when
+  it asked by itself in between.
+- **A buffer of one round trip is not enough, it takes two.** Only one request is
+  under way at a time: while it is, the host plays for another round trip, and only
+  the request after it brings that back. The suggestion counts with two. Step 3
+  sends requests before earlier answers arrived, which brings it down to about one,
+  so the suggestion (`suggestedBufferMs`) has to change with it.
+- **Another plugin on the board is noticed by asking again every second**, only
+  while playing in real time and only where the buffer has room for it. Step 3 can
+  drop that and let the instrument say so over the socket.
+- **A plugin that changes its own latency while connected** (oversampling switched
+  on) is not reported before the next connect, as planned above. Whether it should
+  be is an open question.
+
+**For step 3**
+
+- BLANK connects only once the host processes audio, so the plugin's latency is
+  unknown until then. A project that is opened and bounced at once bounces without
+  it. Connecting as soon as the plugin is there would fix it, and so would keeping
+  the last latency in the project (step 5).
+- A request never asks for more than 16 request blocks, 85 ms with the default of
+  256 frames. Over a longer round trip no buffer is large enough, only a larger
+  block.
 
 ---
 
@@ -334,3 +375,6 @@ Not part of this work. Recorded because steps 1–6 must not block it.
 1. Is 30 s the right time to keep an endpoint reserved after a drop?
 2. May a member of a shared board close a connection, or only its owner?
    Recommended: only the owner.
+3. A plugin changes its own latency while connected: tell the DAW at once, which may
+   interrupt playback, or at the next connect as now?
+   Recommended: at once. It is rare, and until then the track is late.

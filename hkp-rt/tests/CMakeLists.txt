@@ -87,6 +87,10 @@ add_executable(hkp-rt-service-tests
 target_include_directories(hkp-rt-service-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../lib/src)
 target_link_libraries(hkp-rt-service-tests PRIVATE hkp-rt-lib hkp-rt-deps Catch2::Catch2WithMain)
 target_compile_features(hkp-rt-service-tests PRIVATE cxx_std_20)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  target_sources(hkp-rt-service-tests PRIVATE click_instrument.mm)
+  set_source_files_properties(click_instrument.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+endif()
 hkp_ad_hoc_sign_target(hkp-rt-service-tests)
 catch_discover_tests(hkp-rt-service-tests)
 
