@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,6 +40,11 @@
  * `/format`. The answer names the plugin and says how many frames late it plays,
  * and no audio time passes.
  *
+ * What a caller says it plays with (`sampleRate`, `channels`, `offline`,
+ * `transport`) is in effect until the next one says otherwise, and is reported
+ * as `live`. The configuration keeps the values the board gives for callers
+ * that say nothing, and is all that a saved board holds.
+ *
  * Calls with no MIDI input (Undefined, Null, empty JSON, or transport-only
  * ticks) still render a full block so self-generating instruments,
  * arpeggiators, and note release tails work cleanly.
@@ -62,12 +68,24 @@ public:
   Data process(Data data = Undefined()) override;
 
 private:
+  // What audio is rendered with.
+  struct Format
+  {
+    double sampleRate = 44100.0;
+    int channels = 1;
+    bool offline = false;
+    plugin::Transport transport;
+  };
+  static json toJson(const Format& format);
+
   void ensureScannedLocked() const;
   bool reloadPluginLocked();
   void captureSoundLocked();
   bool setOfflineLocked(bool offline);
   bool resetLocked();
   Data failLocked(const std::string& message);
+  // What there is to tell about a format that has changed, if it is time to.
+  std::optional<json> liveNewsLocked();
   std::optional<Data> handleUiRequest(const json& envelope);
 
   mutable std::mutex m_mutex;
@@ -75,12 +93,17 @@ private:
   // Configuration
   std::string m_pluginFormat = "au";
   std::string m_pluginId;
-  double m_sampleRate = 44100.0;
+  Format m_configured;
   int m_blockSize = 512;
-  int m_channels = 1;
-  bool m_offline = false;
-  plugin::Transport m_transport;
   std::string m_presetStateBase64;
+
+  // In effect: as configured, until a caller says otherwise.
+  Format m_live;
+  bool m_played = false;
+  json m_toldLive;
+  std::chrono::steady_clock::time_point m_toldLiveAt;
+  // The sound the plugin is given when it is loaded: the configured one, or the
+  // one it had before it was loaded again.
   std::vector<uint8_t> m_presetBytes;
 
   // Discovery cache (lazy-initialized on first getState / load / rescan)

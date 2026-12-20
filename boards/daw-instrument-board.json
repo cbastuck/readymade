@@ -1,0 +1,262 @@
+{
+  "boardName": "DAW Instrument",
+  "description": "Play an instrument that runs here from a track in your DAW.\n\nThe runtime hosts one instrument behind an address. Put the BLANK plugin on a track, enter the address, click Connect, and the track plays it. One track at a time has the instrument to itself. The DAW decides the sample rate, the tempo and the position; the board only says which instrument it is.\n\nOpens in the Readymade app on macOS, whose own hkp-rt hosts the instrument (`embedded`). It starts with Apple's built-in DLSMusicDevice; choose another one in the Instrument service.",
+  "runtimes": [
+    {
+      "id": "host",
+      "name": "hkp-rt",
+      "type": "rest",
+      "remote": "embedded",
+      "state": {
+        "wrapServices": false
+      }
+    },
+    {
+      "id": "ui",
+      "name": "Browser",
+      "type": "browser",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "host": [
+      {
+        "uuid": "endpoint",
+        "serviceId": "http-server-subservices",
+        "serviceName": "Endpoint For The DAW",
+        "state": {
+          "bypass": false,
+          "port": 8893,
+          "connection": {
+            "path": "/connect",
+            "exclusive": true
+          },
+          "onRequest": [
+            {
+              "instanceId": "instrument",
+              "serviceId": "instrument",
+              "serviceName": "Instrument",
+              "state": {
+                "pluginFormat": "au",
+                "pluginId": "aumu dls  appl"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "uuid": "end",
+        "serviceId": "stopper",
+        "serviceName": "End Of Chain"
+      }
+    ],
+    "ui": [
+      {
+        "uuid": "plugin-ui",
+        "serviceId": "hookup.to/service/remote-plugin-ui",
+        "serviceName": "Instrument Window",
+        "state": {
+          "url": "hkp-mount://host/endpoint",
+          "fps": 5,
+          "format": "jpeg",
+          "quality": 0.8,
+          "active": true
+        }
+      }
+    ]
+  },
+  "facade": {
+    "layout": "columns",
+    "panels": [
+      {
+        "id": "connection",
+        "title": "DAW Instrument",
+        "width": "36%",
+        "layout": {
+          "direction": "column",
+          "gap": 14,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
+            {
+              "type": "text",
+              "placeholder": "Put BLANK on a track in your DAW, enter this address and click Connect.",
+              "tone": "muted"
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "endpoint",
+                    "path": "status"
+                  },
+                  "statusColors": {
+                    "online": "#22c55e",
+                    "offline": "#6b7280"
+                  }
+                },
+                {
+                  "type": "text",
+                  "label": "Address",
+                  "source": {
+                    "serviceUuid": "endpoint",
+                    "path": "__hkpMount"
+                  },
+                  "placeholder": "Starting…",
+                  "mono": true,
+                  "copyable": true
+                }
+              ]
+            },
+            {
+              "direction": "row",
+              "gap": 10,
+              "align": "center",
+              "items": [
+                {
+                  "type": "status-indicator",
+                  "source": {
+                    "serviceUuid": "endpoint",
+                    "path": "connectionStatus.state"
+                  },
+                  "statusColors": {
+                    "free": "#6b7280",
+                    "connected": "#22c55e",
+                    "reserved": "#f59e0b"
+                  }
+                },
+                {
+                  "type": "text",
+                  "label": "Track",
+                  "source": {
+                    "serviceUuid": "endpoint",
+                    "path": "connectionStatus.label"
+                  },
+                  "placeholder": "Nobody is connected"
+                },
+                {
+                  "type": "button",
+                  "label": "Close connection",
+                  "visibleTo": "owner",
+                  "confirm": "Close the connection? The track stays silent until somebody clicks Connect in BLANK.",
+                  "action": {
+                    "serviceUuid": "endpoint",
+                    "configure": {
+                      "closeConnection": true
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "direction": "column",
+              "gap": 6,
+              "items": [
+                {
+                  "type": "text",
+                  "label": "Instrument",
+                  "source": {
+                    "serviceUuid": "endpoint.instrument",
+                    "path": "pluginName"
+                  },
+                  "placeholder": "none loaded"
+                },
+                {
+                  "type": "text",
+                  "label": "Sample rate (Hz)",
+                  "source": {
+                    "serviceUuid": "endpoint.instrument",
+                    "path": "live.sampleRate"
+                  },
+                  "placeholder": "the DAW decides"
+                },
+                {
+                  "type": "text",
+                  "label": "Channels",
+                  "source": {
+                    "serviceUuid": "endpoint.instrument",
+                    "path": "live.channels"
+                  },
+                  "placeholder": "the DAW decides"
+                },
+                {
+                  "type": "text",
+                  "label": "Tempo (BPM)",
+                  "source": {
+                    "serviceUuid": "endpoint.instrument",
+                    "path": "live.transport.bpm"
+                  },
+                  "placeholder": "the DAW decides"
+                },
+                {
+                  "direction": "row",
+                  "gap": 4,
+                  "items": [
+                    {
+                      "type": "text",
+                      "label": "Time signature",
+                      "source": {
+                        "serviceUuid": "endpoint.instrument",
+                        "path": "live.transport.numerator"
+                      },
+                      "placeholder": "the DAW decides"
+                    },
+                    {
+                      "type": "text",
+                      "label": "/",
+                      "source": {
+                        "serviceUuid": "endpoint.instrument",
+                        "path": "live.transport.denominator"
+                      },
+                      "placeholder": "–"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "instrument-window",
+        "title": "Instrument",
+        "width": "64%",
+        "visibleTo": "owner",
+        "layout": {
+          "direction": "column",
+          "gap": 10,
+          "paddingX": 16,
+          "paddingY": 14,
+          "items": [
+            {
+              "type": "remote-plugin-ui",
+              "serviceUuid": "plugin-ui"
+            }
+          ]
+        }
+      }
+    ],
+    "notices": [
+      {
+        "source": {
+          "serviceUuid": "endpoint",
+          "path": "error"
+        },
+        "tone": "error"
+      },
+      {
+        "source": {
+          "serviceUuid": "endpoint.instrument",
+          "path": "error"
+        },
+        "tone": "error"
+      }
+    ]
+  }
+}

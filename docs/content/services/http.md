@@ -447,8 +447,9 @@ sign of life, and the one with the key replaces it after two seconds without one
 The panel shows who is connected, with a **Close connection** button. Anything
 else can do the same by configuring `{ "closeConnection": true }`, which also ends
 a reservation. The state reports `connectionStatus`:
-`{ "state": "free" | "connected" | "reserved", "label"?, "seconds"? }`. Setting
-`connection` to `null` ends it as well.
+`{ "state": "free" | "connected" | "reserved", "label": "…", "seconds"? }`, with an
+empty `label` while it is free. It is [not saved](../board-json.md#state-is-a-report-not-a-form)
+with the board. Setting `connection` to `null` ends the connection as well.
 
 Without `connection` nothing of this applies, and a request to the connection's
 path that does not ask for a WebSocket gets a `426`.

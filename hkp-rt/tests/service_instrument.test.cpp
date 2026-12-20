@@ -171,7 +171,7 @@ TEST_CASE("instrument renders raw MIDI notes, transport-only ticks, channels, an
   maxPeak = std::max(maxPeak, peakAbs(samples2));
 
   // Subsequent empty tick advances transport.beat automatically.
-  const double beatAfterBlock2 = inst.getState()["transport"]["beat"].get<double>();
+  const double beatAfterBlock2 = inst.getState()["live"]["transport"]["beat"].get<double>();
   REQUIRE(beatAfterBlock2 > 0.0);
 
   for (int i = 0; i < 6; ++i)
@@ -183,7 +183,7 @@ TEST_CASE("instrument renders raw MIDI notes, transport-only ticks, channels, an
   }
   REQUIRE(maxPeak > 0.001f);
 
-  const double beatAfterTicks = inst.getState()["transport"]["beat"].get<double>();
+  const double beatAfterTicks = inst.getState()["live"]["transport"]["beat"].get<double>();
   REQUIRE(beatAfterTicks > beatAfterBlock2);
 
   // 2. Switch to stereo (2 interleaved channels) and custom blockSize
@@ -206,8 +206,8 @@ TEST_CASE("instrument renders raw MIDI notes, transport-only ticks, channels, an
   auto mixedOut = inst.process(Data(mixed));
   auto mixedSamples = drainBuffer(mixedOut);
   REQUIRE(mixedSamples.size() == 256 * 2);
-  REQUIRE(inst.getState()["transport"]["bpm"] == 140.0);
-  REQUIRE(inst.getState()["transport"]["beat"].get<double>() > 4.0);
+  REQUIRE(inst.getState()["live"]["transport"]["bpm"] == 140.0);
+  REQUIRE(inst.getState()["live"]["transport"]["beat"].get<double>() > 4.0);
 
   // 5. Hex string MIDI input
   auto hexOut = inst.process(Data(std::string("90 43 5A")));
@@ -365,16 +365,16 @@ TEST_CASE("a caller of an instrument says when it renders offline", "[instrument
     return drainBuffer(inst.process(Data(std::move(request))));
   };
   REQUIRE(render({{"frameCount", 300}, {"offline", true}}).size() == 300 * 2);
-  REQUIRE(inst.getState()["offline"] == true);
+  REQUIRE(inst.getState()["live"]["offline"] == true);
   // A reload captures the sound first, so there was none.
   REQUIRE_FALSE(inst.getState().contains("presetState"));
 
   // Said by nobody, it stays as it is.
   REQUIRE(render({{"frameCount", 300}}).size() == 300 * 2);
-  REQUIRE(inst.getState()["offline"] == true);
+  REQUIRE(inst.getState()["live"]["offline"] == true);
 
   REQUIRE(render({{"frameCount", 300}, {"offline", false}}).size() == 300 * 2);
-  REQUIRE(inst.getState()["offline"] == false);
+  REQUIRE(inst.getState()["live"]["offline"] == false);
   REQUIRE_FALSE(inst.getState().contains("presetState"));
 
   inst.configure(Data(json{{"offline", true}}));
@@ -384,9 +384,85 @@ TEST_CASE("a caller of an instrument says when it renders offline", "[instrument
 
   // Together with a new sample rate, which does take a reload.
   REQUIRE(render({{"frameCount", 300}, {"offline", false}, {"sampleRate", 48000}}).size() == 300 * 2);
-  REQUIRE(inst.getState()["offline"] == false);
-  REQUIRE(inst.getState()["sampleRate"] == 48000.0);
+  REQUIRE(inst.getState()["live"]["offline"] == false);
+  REQUIRE(inst.getState()["live"]["sampleRate"] == 48000.0);
   REQUIRE(inst.getState()["loaded"] == true);
+}
+
+TEST_CASE("what a caller plays an instrument with does not change its configuration", "[instrument][au]")
+{
+  registerClickInstrument();
+  nested_fixture::NestedHost host;
+  auto inst = std::make_shared<Instrument>("inst");
+  host.addService(inst);
+  inst->configure(Data(json{
+    {"pluginId", kClickInstrumentId}, {"channels", 1}, {"transport", {{"bpm", 100.0}}},
+  }));
+  // Nobody has played it, so there is nothing to say about that.
+  REQUIRE_FALSE(inst->getState().contains("live"));
+  REQUIRE_FALSE(inst->getState().contains("__hkpLive"));
+
+  const auto configured = [&] {
+    const auto state = inst->getState();
+    json values;
+    for (const char* name : {"sampleRate", "channels", "offline", "transport", "blockSize", "pluginId"})
+    {
+      values[name] = state[name];
+    }
+    values["sound"] = state.contains("presetState");
+    return values;
+  };
+  const auto before = configured();
+  const auto play = [&](json request) {
+    request["frameCount"] = 480;
+    return drainBuffer(inst->process(Data(std::move(request)))).size();
+  };
+
+  REQUIRE(play({{"sampleRate", 96000}, {"channels", 2}, {"offline", true},
+                {"transport", {{"bpm", 93.0}, {"beat", 8.0}, {"playing", true}, {"numerator", 3}}}}) == 480 * 2);
+  REQUIRE(configured() == before);
+  const auto state = inst->getState();
+  REQUIRE(state["__hkpLive"] == json::array({"live"}));
+  REQUIRE(state["live"]["sampleRate"] == 96000.0);
+  REQUIRE(state["live"]["channels"] == 2);
+  REQUIRE(state["live"]["offline"] == true);
+  REQUIRE(state["live"]["transport"]["bpm"] == 93.0);
+  REQUIRE(state["live"]["transport"]["numerator"] == 3);
+
+  // It is told when it changes, not with every block and not for the time
+  // that passes.
+  const auto told = [&] {
+    std::vector<json> live;
+    for (const auto& notification : host.notifications)
+    {
+      if (notification.contains("live"))
+      {
+        live.push_back(notification["live"]);
+      }
+    }
+    return live;
+  };
+  REQUIRE(told().size() == 1);
+  REQUIRE(told()[0]["transport"]["bpm"] == 93.0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  play(json::object());
+  REQUIRE(told().size() == 1);
+  for (const double bpm : {94.0, 95.0, 96.0})
+  {
+    play({{"transport", {{"bpm", bpm}}}});
+  }
+  REQUIRE(told().size() == 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  play(json::object());
+  REQUIRE(told().size() == 3);
+  REQUIRE(told().back()["transport"]["bpm"] == 96.0);
+
+  // What somebody sets on the board is in effect at once.
+  inst->configure(Data(json{{"channels", 1}, {"transport", {{"bpm", 80.0}}}}));
+  REQUIRE(play(json::object()) == 480);
+  REQUIRE(inst->getState()["live"]["transport"]["bpm"] == 80.0);
+  REQUIRE(inst->getState()["transport"]["bpm"] == 80.0);
+  REQUIRE(inst->getState()["sampleRate"] == 44100.0);
 }
 
 TEST_CASE("offline, an instrument renders the same after every reset", "[instrument][au][offline]")
@@ -434,7 +510,7 @@ TEST_CASE("the transport can change inside a block an instrument renders", "[ins
     return json{{"frame", frame}, {"bytes", json::array({0x90, key, 0x64})}};
   };
   const json start{{"bpm", 120}, {"beat", 7.5}, {"playing", true}};
-  const auto beat = [&] { return inst.getState()["transport"]["beat"].get<double>(); };
+  const auto beat = [&] { return inst.getState()["live"]["transport"]["beat"].get<double>(); };
 
   // A loop back to beat 4 at another tempo, 600 frames in, with a note on
   // either side of it.
@@ -448,7 +524,7 @@ TEST_CASE("the transport can change inside a block an instrument renders", "[ins
   REQUIRE(whole.size() == 1000 * 2);
   REQUIRE(peakAbs(whole) > 0.001f);
   REQUIRE(std::fabs(beat() - (4.0 + 400 * 90.0 / 60.0 / 48000.0)) < 1e-9);
-  REQUIRE(inst.getState()["transport"]["bpm"] == 90.0);
+  REQUIRE(inst.getState()["live"]["transport"]["bpm"] == 90.0);
 
   // The same as asking for the two parts one after the other.
   auto parts = drainBuffer(inst.process(Data(json{
@@ -671,8 +747,8 @@ TEST_CASE("http-server-subservices serves a remote instrument over HTTP with raw
     }.dump());
   REQUIRE(fmtReply.status == 200);
   REQUIRE(fmtReply.body.size() == 300 * 1 * sizeof(float));
-  REQUIRE(inst->getState()["sampleRate"] == 48000.0);
-  REQUIRE(inst->getState()["channels"] == 1);
+  REQUIRE(inst->getState()["live"]["sampleRate"] == 48000.0);
+  REQUIRE(inst->getState()["live"]["channels"] == 1);
   REQUIRE(inst->getState()["loaded"] == true);
 
   // Same format again does not reload; switch back to stereo.
@@ -729,8 +805,8 @@ TEST_CASE("an instrument tells a caller how late its plugin plays", "[instrument
     REQUIRE(latency == rate / 100);
     REQUIRE(format["pluginFormat"] == "au");
     REQUIRE(format["pluginId"] == kClickInstrumentId);
-    REQUIRE(inst->getState()["sampleRate"] == static_cast<double>(rate));
-    REQUIRE(inst->getState()["channels"] == 2);
+    REQUIRE(inst->getState()["live"]["sampleRate"] == static_cast<double>(rate));
+    REQUIRE(inst->getState()["live"]["channels"] == 2);
 
     // What it says is what it does.
     const auto audio = bytesToFloats(post("/render", {{"frameCount", 2048}, {"midi", note}}).body);
@@ -1004,7 +1080,7 @@ TEST_CASE("a caller changing the sample rate does not deadlock with the main thr
 
   REQUIRE(render.status() == 200);
   const auto state = endpoint.inst->getState();
-  REQUIRE(state["sampleRate"] == 48000.0);
+  REQUIRE(state["live"]["sampleRate"] == 48000.0);
   REQUIRE(state["loaded"] == true);
   REQUIRE(state["error"] == "");
 }

@@ -90,7 +90,7 @@ public:
 
   // Who has the endpoint, as a reason to turn somebody else away.
   std::optional<std::string> occupiedBy() const;
-  // `{ state: "free" | "connected" | "reserved", label?, seconds? }`
+  // `{ state: "free" | "connected" | "reserved", label, seconds? }`
   nlohmann::json describe() const;
 
   // Ends the connection or the reservation; its key is void.

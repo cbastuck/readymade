@@ -14,6 +14,7 @@ import {
 } from "../types";
 import { FacadeDescriptor } from "../facade/types";
 import { withServicesWrapped } from "../runtime/board/blocks";
+import { withoutLiveState } from "../runtime/board/live";
 import { BoardLinkage } from "../runtime/board/units";
 import {
   contiguousRun,
@@ -199,8 +200,8 @@ export async function wrapServices(
 
   // The board as it now stands, without waiting for it to render: the
   // services it had, with the run replaced by what the sub-service reports.
-  const wrapperState = await Promise.resolve(
-    api.getServiceConfig(scope, created),
+  const wrapperState = withoutLiveState(
+    await api.getServiceConfig(scope, created),
   );
   const first = order.indexOf(run[0]);
   const services: RuntimeServiceMap = {

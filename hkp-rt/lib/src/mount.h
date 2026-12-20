@@ -30,6 +30,11 @@ namespace hkp {
 /** State field holding a mount address, on both the owner and the consumer. */
 inline constexpr const char* MOUNT_FIELD = "__hkpMount";
 
+// State property listing the fields beside it that say what is going on right
+// now, not how the service is set up. Whoever saves the board leaves them out
+// (hkp-frontend/src/runtime/board/live.ts).
+inline constexpr const char* LIVE_FIELD = "__hkpLive";
+
 /** Scheme marking a value as a reference to a mount-owning service. */
 inline constexpr const char* MOUNT_SCHEME = "hkp-mount://";
 

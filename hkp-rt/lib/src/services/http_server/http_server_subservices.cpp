@@ -712,6 +712,7 @@ json HttpServerSubservices::getState() const
         {"open", m_connectionConfig->open},
       };
       state["connectionStatus"] = m_connection->describe();
+      state[LIVE_FIELD] = json::array({"connectionStatus"});
     }
   }
 

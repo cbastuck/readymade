@@ -16,7 +16,7 @@ Hosts a locally installed audio instrument plugin on `hkp-rt`, feeds it raw MIDI
 
 Scans Audio Unit instruments (`kAudioUnitType_MusicDevice`) installed on the host machine and instantiates one for rendering. On every `process()` pass, it schedules any incoming raw MIDI messages onto the plugin, supplies the current musical transport (`bpm`, `beat`, `playing`, time signature), renders one block of `blockSize` frames, and emits the resulting float32 audio in a `FloatRingBuffer`.
 
-Passes with **no MIDI input** (empty input or transport-only updates) still render a full audio block and advance `transport.beat` when `playing` is true — supporting self-generating instruments, arpeggiators, step sequencers, and note release tails.
+Passes with **no MIDI input** (empty input or transport-only updates) still render a full audio block and advance `live.transport.beat` when `playing` is true — supporting self-generating instruments, arpeggiators, step sequencers, and note release tails.
 
 Compiled in on macOS desktop builds with `HKP_PLUGINS_ENABLED=ON` (default on macOS; no third-party dependencies).
 
@@ -34,6 +34,8 @@ While a plugin is loaded, the service tells macOS that its host is doing latency
 | `offline` | `boolean` | `false` | Tells the plugin that nobody is waiting for its audio in real time, so it may take longer and sound better. Changing it keeps the loaded plugin, its sound and its open editor |
 | `transport` | `object` | `{ bpm: 120, beat: 0, playing: false, numerator: 4, denominator: 4 }` | Host musical context exposed to the plugin |
 | `presetState` | `string` | `""` | Base64-encoded native preset bytes (`.aupreset` XML plist for AU) |
+
+These are what the board says. A caller may say otherwise for `sampleRate`, `channels`, `offline` and `transport`, see [below](#input--output); the configuration stays as it is.
 
 One-shot configure actions:
 - `{ "rescan": true }` — re-scan installed plugins and refresh `availablePlugins`
@@ -55,7 +57,9 @@ Accepted raw MIDI inputs:
 - **`MixedData`**: `meta` JSON for `transport` / `blockSize` / `frameCount` + `binary` raw MIDI bytes
 - **HTTP request envelope** (from `http-server-subservices`): automatically unwrapped (`body` plus optional query parameters `bpm`, `beat`, `playing`, `numerator`, `denominator`, `blockSize`, `frameCount`, `sampleRate`, `channels`, `offline`, `reset`, `render`).
 
-`sampleRate`, `channels` and `offline` stay as the last caller set them. A new `sampleRate` loads the plugin again with its sound kept, which can take seconds.
+`sampleRate`, `channels`, `offline` and `transport` stay as the last caller set them, until the next one or a change of the configuration says otherwise. A new `sampleRate` loads the plugin again with its sound kept, which can take seconds.
+
+What the instrument is being played with is in the state as `live`, apart from the configuration: `{ "sampleRate", "channels", "offline", "transport" }`. It is there once somebody has played it, is sent to panels and facades when it changes (not for `beat`, and at most four times a second), and is [never saved](../board-json.md#state-is-a-report-not-a-form) with the board.
 
 `transport` holds at the first frame of the block. Where the tempo changes or a loop starts over inside it, `transportChanges` says at which frame and how it goes on; whatever an entry leaves out stays as it was. This lets one request cover several blocks of a DAW.
 
@@ -76,7 +80,7 @@ The BLANK plugin streams an instrument into a DAW track. One track has the instr
 "connection": { "path": "/connect", "exclusive": true }
 ```
 
-In BLANK, enter the endpoint's address without `/connect` and click *Connect*. It sends the DAW's sample rate, tempo and position with every request, so nothing of that has to be set on the board.
+In BLANK, enter the endpoint's address without `/connect` and click *Connect*. It sends the DAW's sample rate, tempo and position with every request, so nothing of that has to be set on the board: `pluginFormat`, `pluginId` and perhaps a `presetState` are all the instrument needs. `daw-instrument-board.json` is a board for this.
 
 **Being connected.** The endpoint's panel on the board names the DAW and the track, as far as the DAW tells BLANK.
 
@@ -120,6 +124,7 @@ Use the browser `Remote Plugin UI` service (`hookup.to/service/remote-plugin-ui`
 ## Demo boards
 
 - `instrument-demo-board.json` — play notes on Apple's built-in `DLSMusicDevice` hosted on `hkp-rt` and hear each rendered block in the browser.
+- `daw-instrument-board.json` — [an instrument for a track in a DAW](../boards/daw-instrument-board.md): its address, who is connected, and its window.
 - `remote-instrument-demo-board.json` — host an Audio Unit instrument behind `http-server-subservices` and stream rendered stereo float32 PCM blocks back to a browser `audio-output` (`stream: true`). Its endpoint also takes the connection of a DAW.
 
 ## See also

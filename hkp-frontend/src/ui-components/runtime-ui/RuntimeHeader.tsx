@@ -14,6 +14,7 @@ import {
 import Editable from "hkp-frontend/src/ui-components/Editable";
 import { BoardCtx } from "hkp-frontend/src/BoardContext";
 import { useThemeControl } from "hkp-frontend/src/ui-components/ThemeContext";
+import { withoutLiveState } from "hkp-frontend/src/runtime/board/live";
 import { bakeAddressing } from "hkp-frontend/src/runtime/board/remote";
 import { resolveTemplateVarsInObject } from "hkp-frontend/src/templateVars";
 import { runRuntime } from "hkp-frontend/src/core/play";
@@ -182,7 +183,9 @@ export default function RuntimeHeader({
     const currentServices = boardContext.services[runtimeId] || [];
     const servicesWithState = await Promise.all(
       currentServices.map(async (svc) => {
-        const state = await api.getServiceConfig(scope, svc);
+        const state = withoutLiveState(
+          await api.getServiceConfig(scope, svc),
+        );
         return {
           uuid: svc.uuid,
           serviceId: svc.serviceId,
@@ -232,12 +235,14 @@ export default function RuntimeHeader({
           (s) => s.uuid === action.sourceServiceId,
         );
         runtimeSource = sourceSvc
-          ? await api.getServiceConfig(scope, sourceSvc)
+          ? withoutLiveState(await api.getServiceConfig(scope, sourceSvc))
           : {};
       } else {
         const servicesWithState = await Promise.all(
           currentServices.map(async (svc) => {
-            const state = await api.getServiceConfig(scope, svc);
+            const state = withoutLiveState(
+          await api.getServiceConfig(scope, svc),
+        );
             return {
               uuid: svc.uuid,
               serviceId: svc.serviceId,
@@ -281,7 +286,9 @@ export default function RuntimeHeader({
     const enrichedServices = await Promise.all(
       rawServices.map(async (svc) => {
         const state =
-          scope && api ? await api.getServiceConfig(scope, svc) : undefined;
+          scope && api
+            ? withoutLiveState(await api.getServiceConfig(scope, svc))
+            : undefined;
         return {
           uuid: svc.uuid,
           serviceId: svc.serviceId,

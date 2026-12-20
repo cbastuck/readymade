@@ -451,7 +451,8 @@ TEST_CASE("an endpoint says in its state who is connected, and what it declared"
   Endpoint endpoint;
   auto state = endpoint.server->getState();
   REQUIRE(state["connection"] == json{{"path", "/connect"}, {"exclusive", true}, {"open", {"/ui"}}});
-  REQUIRE(state["connectionStatus"] == json{{"state", "free"}});
+  REQUIRE(state["connectionStatus"] == json{{"state", "free"}, {"label", ""}});
+  REQUIRE(state["__hkpLive"] == json::array({"connectionStatus"}));
 
   Client client(endpoint.port);
   client.connect("Track 3");
@@ -489,7 +490,7 @@ TEST_CASE("an endpoint shuts down and starts again with a client connected", "[h
   {
     reported = notification.value("connectionStatus", reported);
   }
-  REQUIRE(reported == json{{"state", "free"}});
+  REQUIRE(reported == json{{"state", "free"}, {"label", ""}});
 
   endpoint.server->configure(Data(json{{"bypass", false}}));
   endpoint.port = static_cast<unsigned short>(endpoint.server->getState().value("port", 0));

@@ -288,7 +288,10 @@ the referenced runtime may not have published yet.
 
 The `__hkp` prefix marks a state property whose meaning is defined outside the service
 holding it — generic board machinery reads and rewrites it. Reserved: services must not use
-such a name for anything else.
+such a name for anything else. `__hkpLive` is the other one: a service lists there the
+fields of its state that say what is going on right now (`["live"]`, `["connectionStatus"]`),
+and whatever copies a state — save, share, deploy, preset, move — leaves them out
+(`runtime/board/live.ts`).
 
 ### Assets
 

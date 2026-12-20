@@ -1,5 +1,7 @@
 #include "./instrument.h"
 
+#include "../mount.h"
+
 #include <assets.h>
 
 #include <algorithm>
@@ -17,6 +19,10 @@ namespace {
 constexpr double kMinSampleRate = 8000.0;
 constexpr double kMaxSampleRate = 384000.0;
 constexpr int kMinBlockSize = 1;
+
+// How often a changed format is told at most. A tempo can change with every
+// block.
+constexpr auto kLiveNewsInterval = std::chrono::milliseconds(250);
 
 std::string encodePresetBase64(const std::vector<uint8_t>& bytes)
 {
@@ -413,19 +419,45 @@ void Instrument::captureSoundLocked()
   if (!captured.empty())
   {
     m_presetBytes = std::move(captured);
-    m_presetStateBase64 = encodePresetBase64(m_presetBytes);
   }
+}
+
+json Instrument::toJson(const Format& format)
+{
+  return json{
+    {"sampleRate", format.sampleRate},
+    {"channels", format.channels},
+    {"offline", format.offline},
+    {"transport", transportToJson(format.transport)},
+  };
+}
+
+std::optional<json> Instrument::liveNewsLocked()
+{
+  m_played = true;
+  json live = toJson(m_live);
+  // Time passing is not news.
+  json news = live;
+  news["transport"].erase("beat");
+  const auto now = std::chrono::steady_clock::now();
+  if (news == m_toldLive || now - m_toldLiveAt < kLiveNewsInterval)
+  {
+    return std::nullopt;
+  }
+  m_toldLive = std::move(news);
+  m_toldLiveAt = now;
+  return json{{"live", std::move(live)}};
 }
 
 // Switches the loaded plugin, and loads it again with its sound only where it
 // cannot be switched.
 bool Instrument::setOfflineLocked(bool offline)
 {
-  if (offline == m_offline)
+  if (offline == m_live.offline)
   {
     return true;
   }
-  m_offline = offline;
+  m_live.offline = offline;
   if (!m_plugin || m_plugin->setOffline(offline))
   {
     return true;
@@ -499,7 +531,7 @@ bool Instrument::reloadPluginLocked()
 
   try
   {
-    m_plugin = plugin::loadPlugin(info, m_sampleRate, m_blockSize, m_offline);
+    m_plugin = plugin::loadPlugin(info, m_live.sampleRate, m_blockSize, m_live.offline);
     if (!m_presetBytes.empty())
     {
       if (!m_plugin->setState(m_presetBytes))
@@ -584,10 +616,11 @@ json Instrument::configure(Data data)
       if (cfg->contains("sampleRate") && (*cfg)["sampleRate"].is_number())
       {
         const double sr = (*cfg)["sampleRate"].get<double>();
-        if (std::isfinite(sr) && sr >= kMinSampleRate && sr <= kMaxSampleRate && sr != m_sampleRate)
+        if (std::isfinite(sr) && sr >= kMinSampleRate && sr <= kMaxSampleRate)
         {
-          m_sampleRate = sr;
-          needReload = true;
+          m_configured.sampleRate = sr;
+          needReload = needReload || sr != m_live.sampleRate;
+          m_live.sampleRate = sr;
         }
       }
 
@@ -596,13 +629,14 @@ json Instrument::configure(Data data)
         const int ch = (*cfg)["channels"].get<int>();
         if (ch == 1 || ch == 2)
         {
-          m_channels = ch;
+          m_configured.channels = ch;
+          m_live.channels = ch;
         }
       }
 
       if (cfg->contains("blockSize") && (*cfg)["blockSize"].is_number_integer())
       {
-        const int maxForRing = static_cast<int>(FloatRingBuffer::getInternalBufferSize()) / m_channels;
+        const int maxForRing = static_cast<int>(FloatRingBuffer::getInternalBufferSize()) / m_live.channels;
         const int bs = std::clamp((*cfg)["blockSize"].get<int>(), kMinBlockSize, maxForRing);
         if (bs != m_blockSize)
         {
@@ -617,9 +651,10 @@ json Instrument::configure(Data data)
       if (cfg->contains("offline") && (*cfg)["offline"].is_boolean())
       {
         const bool offline = (*cfg)["offline"].get<bool>();
+        m_configured.offline = offline;
         if (needReload)
         {
-          m_offline = offline;
+          m_live.offline = offline;
         }
         else
         {
@@ -629,7 +664,8 @@ json Instrument::configure(Data data)
 
       if (cfg->contains("transport") && (*cfg)["transport"].is_object())
       {
-        applyTransportJson((*cfg)["transport"], m_transport);
+        applyTransportJson((*cfg)["transport"], m_configured.transport);
+        applyTransportJson((*cfg)["transport"], m_live.transport);
       }
 
       bool presetUpdated = false;
@@ -709,15 +745,17 @@ json Instrument::getState() const
     {"pluginVendor", m_plugin ? m_plugin->info().vendor : std::string()},
     {"loaded", m_plugin != nullptr},
     {"hasEditor", m_plugin ? m_plugin->hasEditor() : false},
-    {"sampleRate", m_sampleRate},
     {"blockSize", m_blockSize},
-    {"channels", m_channels},
-    {"offline", m_offline},
-    {"transport", transportToJson(m_transport)},
     {"latency", m_plugin ? m_plugin->latency() : 0},
     {"pendingMidi", m_pendingMidi.size()},
     {"error", m_error},
   };
+  state.update(toJson(m_configured));
+  if (m_played)
+  {
+    state["live"] = toJson(m_live);
+    state[LIVE_FIELD] = json::array({"live"});
+  }
   if (!m_presetStateBase64.empty())
   {
     state["presetState"] = m_presetStateBase64;
@@ -981,7 +1019,16 @@ Data Instrument::process(Data data)
     }
   }
 
-  std::lock_guard<std::mutex> lock(m_mutex);
+  std::unique_lock<std::mutex> lock(m_mutex);
+  // Says what has changed once the next caller may go on.
+  const auto unlockAndTell = [&] {
+    const auto news = liveNewsLocked();
+    lock.unlock();
+    if (news)
+    {
+      sendNotification(*news);
+    }
+  };
 
   if (!m_plugin)
   {
@@ -1018,23 +1065,23 @@ Data Instrument::process(Data data)
     bool bval = false;
     if (query.contains("bpm") && parseDoubleParam(query["bpm"], dval) && dval > 0.0)
     {
-      m_transport.bpm = dval;
+      m_live.transport.bpm = dval;
     }
     if (query.contains("beat") && parseDoubleParam(query["beat"], dval))
     {
-      m_transport.beat = dval;
+      m_live.transport.beat = dval;
     }
     if (query.contains("playing") && parseBoolParam(query["playing"], bval))
     {
-      m_transport.playing = bval;
+      m_live.transport.playing = bval;
     }
     if (query.contains("numerator") && parseIntParam(query["numerator"], ival) && ival > 0)
     {
-      m_transport.numerator = ival;
+      m_live.transport.numerator = ival;
     }
     if (query.contains("denominator") && parseIntParam(query["denominator"], ival) && ival > 0)
     {
-      m_transport.denominator = ival;
+      m_live.transport.denominator = ival;
     }
     if (query.contains("blockSize") && parseIntParam(query["blockSize"], ival) && ival > 0)
     {
@@ -1103,7 +1150,7 @@ Data Instrument::process(Data data)
       }
       if (j.contains("transport") && j["transport"].is_object())
       {
-        applyTransportJson(j["transport"], m_transport);
+        applyTransportJson(j["transport"], m_live.transport);
       }
       if (j.contains("transportChanges")
           && !parseTransportChanges(j["transportChanges"], transportChanges, parseError))
@@ -1228,19 +1275,19 @@ Data Instrument::process(Data data)
 
   if (requestedChannels == 1 || requestedChannels == 2)
   {
-    m_channels = requestedChannels;
+    m_live.channels = requestedChannels;
   }
 
   if (std::isfinite(requestedSampleRate)
       && requestedSampleRate >= kMinSampleRate
       && requestedSampleRate <= kMaxSampleRate
-      && requestedSampleRate != m_sampleRate)
+      && requestedSampleRate != m_live.sampleRate)
   {
     // Keep the current sound across the sample-rate switch. One reload covers a
     // change of mode that comes with it.
     captureSoundLocked();
-    m_offline = requestedOffline.value_or(m_offline);
-    m_sampleRate = requestedSampleRate;
+    m_live.offline = requestedOffline.value_or(m_live.offline);
+    m_live.sampleRate = requestedSampleRate;
     if (!reloadPluginLocked() || !m_plugin)
     {
       return failLocked(m_error.empty() ? "instrument: reload at new sample rate failed" : m_error);
@@ -1262,13 +1309,15 @@ Data Instrument::process(Data data)
   if (describe)
   {
     m_error.clear();
-    return Data(json{
+    const json answer{
       {"pluginFormat", m_pluginFormat},
       {"pluginId", m_pluginId},
       {"pluginName", m_plugin->info().name},
       {"pluginVendor", m_plugin->info().vendor},
       {"latency", m_plugin->latency()},
-    });
+    };
+    unlockAndTell();
+    return Data(answer);
   }
 
   // Enqueue-only path (e.g. POST /midi or { midi: [...], render: false }):
@@ -1297,7 +1346,7 @@ Data Instrument::process(Data data)
     m_pendingMidi.clear();
   }
 
-  const int maxForRing = static_cast<int>(FloatRingBuffer::getInternalBufferSize()) / m_channels;
+  const int maxForRing = static_cast<int>(FloatRingBuffer::getInternalBufferSize()) / m_live.channels;
   frames = std::clamp(frames, kMinBlockSize, maxForRing);
 
   for (auto& e : events)
@@ -1321,7 +1370,7 @@ Data Instrument::process(Data data)
   {
     for (; change != transportChanges.cend() && change->frame <= done; ++change)
     {
-      applyTransportJson(change->transport, m_transport);
+      applyTransportJson(change->transport, m_live.transport);
     }
     const int end = change != transportChanges.cend() ? std::min(change->frame, frames) : frames;
 
@@ -1330,18 +1379,18 @@ Data Instrument::process(Data data)
     {
       part.push_back({event->frame - done, std::move(event->bytes)});
     }
-    m_plugin->process(m_left.data() + done, m_right.data() + done, end - done, part, m_transport);
+    m_plugin->process(m_left.data() + done, m_right.data() + done, end - done, part, m_live.transport);
 
-    if (m_transport.playing && m_sampleRate > 0.0)
+    if (m_live.transport.playing && m_live.sampleRate > 0.0)
     {
-      m_transport.beat += static_cast<double>(end - done) * (m_transport.bpm / 60.0 / m_sampleRate);
+      m_live.transport.beat += static_cast<double>(end - done) * (m_live.transport.bpm / 60.0 / m_live.sampleRate);
     }
     done = end;
   }
 
-  const std::size_t totalSamples = n * static_cast<std::size_t>(m_channels);
+  const std::size_t totalSamples = n * static_cast<std::size_t>(m_live.channels);
   m_interleaved.resize(totalSamples);
-  if (m_channels == 1)
+  if (m_live.channels == 1)
   {
     for (std::size_t i = 0; i < n; ++i)
     {
@@ -1363,6 +1412,7 @@ Data Instrument::process(Data data)
   output->appendBinary(reinterpret_cast<const char*>(m_interleaved.data()),
                        static_cast<unsigned int>(totalSamples * sizeof(float)));
   m_error.clear();
+  unlockAndTell();
   return Data(output);
 }
 

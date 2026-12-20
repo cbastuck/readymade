@@ -210,6 +210,17 @@ beginning `__hkp` are reserved for that machinery — `__hkpMount` is the addres
 a mount currently has (`concepts/mounts.md`) — and a service must not use such a
 name for anything of its own.
 
+What is only going on right now is in there as well, such as the tempo a DAW plays
+an instrument at. A service lists those fields in `__hkpLive`:
+
+```json
+{ "pluginId": "aumu dls  appl", "live": { "transport": { "bpm": 93 } }, "__hkpLive": ["live"] }
+```
+
+Panels and facades read them like any other. Whatever copies a service's state
+leaves them out: saving, sharing and deploying a board, a preset, moving a runtime.
+A board therefore never holds them.
+
 ---
 
 ## What a board does and does not contain

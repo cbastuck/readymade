@@ -1,6 +1,6 @@
 {
   "boardName": "Remote Instrument",
-  "description": "Host an Audio Unit instrument on a remote hkp-rt machine, play it from the browser over HTTP, and control its native plugin UI remotely.\n\nThe remote runtime exposes an HTTP endpoint (`http-server-subservices`) backed by the `instrument` service (defaulting to Apple's built-in DLSMusicDevice at 44.1 kHz stereo, 2048 frames per block). In the browser, a periodic Timer drives regular block ticks to `POST /render` so both note tails and self-generating instruments stream continuously back into Audio Output (`stream: true`, gapless Web Audio scheduling). Pressing a key queues raw MIDI via `POST /midi` without disturbing the audio cadence, and the Remote Plugin UI service streams the hosted plugin's UI frames (`/ui/frame`) while forwarding pointer, scroll, keyboard, and parameter changes back to the remote plugin.\n\nPoint the `remote` runtime at any hkp-rt server on your LAN or cloud — `hkp-mount://remote/endpoint` resolves its URL automatically.",
+  "description": "Host an Audio Unit instrument on a remote hkp-rt machine, play it from the browser over HTTP, and control its native plugin UI remotely.\n\nThe remote runtime exposes an HTTP endpoint (`http-server-subservices`) backed by the `instrument` service (defaulting to Apple's built-in DLSMusicDevice). In the browser, a periodic Timer drives regular block ticks to `POST /render` so both note tails and self-generating instruments stream continuously back into Audio Output (`stream: true`, gapless Web Audio scheduling). Every request says what it wants: 44.1 kHz stereo, 2048 frames. Pressing a key queues raw MIDI via `POST /midi` without disturbing the audio cadence, and the Remote Plugin UI service streams the hosted plugin's UI frames (`/ui/frame`) while forwarding pointer, scroll, keyboard, and parameter changes back to the remote plugin.\n\nPoint the `remote` runtime at any hkp-rt server on your LAN or cloud — `hkp-mount://remote/endpoint` resolves its URL automatically.",
   "runtimes": [
     {
       "id": "remote",
@@ -40,17 +40,7 @@
               "serviceName": "Instrument",
               "state": {
                 "pluginFormat": "au",
-                "pluginId": "aumu dls  appl",
-                "sampleRate": 44100,
-                "blockSize": 2048,
-                "channels": 2,
-                "transport": {
-                  "bpm": 120,
-                  "beat": 0,
-                  "playing": true,
-                  "numerator": 4,
-                  "denominator": 4
-                }
+                "pluginId": "aumu dls  appl"
               }
             }
           ]
@@ -85,7 +75,7 @@
           "headers": {
             "content-type": "application/json"
           },
-          "body": "{\"transport\":{\"bpm\":120,\"playing\":true}}"
+          "body": "{\"sampleRate\":44100,\"channels\":2,\"frameCount\":2048,\"transport\":{\"bpm\":120,\"playing\":true}}"
         }
       },
       {
@@ -350,7 +340,7 @@
                       "serviceUuid": "client",
                       "payload": {
                         "meta": { "path": "/render", "method": "post" },
-                        "body": { "reset": true }
+                        "body": { "reset": true, "sampleRate": 44100, "channels": 2, "frameCount": 2048 }
                       }
                     }
                   ]

@@ -25,6 +25,24 @@ type TransportState = {
   denominator: number;
 };
 
+/** What the last caller plays it with, which may differ from what is set. */
+type LiveFormat = {
+  sampleRate: number;
+  channels: number;
+  offline: boolean;
+  transport: TransportState;
+};
+
+function describeLive({ sampleRate, channels, offline, transport }: LiveFormat) {
+  return [
+    `${sampleRate} Hz`,
+    channels === 1 ? "mono" : "stereo",
+    `${Number(transport.bpm.toFixed(2))} BPM`,
+    `${transport.numerator}/${transport.denominator}`,
+    ...(offline ? ["offline"] : []),
+  ].join(" · ");
+}
+
 const SAMPLE_RATE_OPTIONS: Record<string, string> = {
   "44100": "44100 Hz",
   "48000": "48000 Hz",
@@ -64,6 +82,7 @@ export default function InstrumentUI(props: ServiceUIProps) {
     numerator: 4,
     denominator: 4,
   });
+  const [live, setLive] = useState<LiveFormat | null>(null);
   const [error, setError] = useState<string>("");
 
   const onUpdate = useCallback((message: any) => {
@@ -119,6 +138,9 @@ export default function InstrumentUI(props: ServiceUIProps) {
         return next;
       });
     }
+    if (message.live && typeof message.live === "object") {
+      setLive(message.live);
+    }
     if (typeof message.error === "string") {
       setError(message.error);
     }
@@ -166,14 +188,14 @@ export default function InstrumentUI(props: ServiceUIProps) {
 
   const onTogglePlaying = (playing: boolean) => {
     setTransport((prev) => ({ ...prev, playing }));
-    props.service.configure({ transport: { ...transport, playing } });
+    props.service.configure({ transport: { playing } });
   };
 
   const onChangeBpm = (raw: string) => {
     const bpm = Number(raw);
     if (Number.isFinite(bpm) && bpm > 0) {
       setTransport((prev) => ({ ...prev, bpm }));
-      props.service.configure({ transport: { ...transport, bpm } });
+      props.service.configure({ transport: { bpm } });
     }
   };
 
@@ -261,6 +283,12 @@ export default function InstrumentUI(props: ServiceUIProps) {
           <div className="text-xs opacity-70">
             Loaded: {pluginName || pluginId}
             {latency > 0 ? ` · latency ${latency} frames` : ""}
+          </div>
+        )}
+
+        {live && (
+          <div className="text-xs opacity-70">
+            Played at {describeLive(live)}
           </div>
         )}
 

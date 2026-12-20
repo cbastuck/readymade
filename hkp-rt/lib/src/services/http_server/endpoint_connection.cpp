@@ -146,7 +146,8 @@ nlohmann::json EndpointConnection::describe() const
   std::lock_guard<std::mutex> lock(m_mutex);
   if (!m_holder)
   {
-    return {{"state", "free"}};
+    // With a label, so that whoever shows it stops showing the last one.
+    return {{"state", "free"}, {"label", ""}};
   }
   return {
     {"state", m_holder->session ? "connected" : "reserved"},

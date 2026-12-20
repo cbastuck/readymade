@@ -8,6 +8,7 @@ import {
 import { reorderRuntime } from "../views/playground/BoardActions";
 import { BoardStateRefs, getRuntimeScopeApi } from "./boardContextTypes";
 import { assetsById } from "../runtime/board/assets";
+import { withoutLiveState } from "../runtime/board/live";
 import {
   cleanAliases,
   remoteNameForBoard,
@@ -294,7 +295,7 @@ export async function moveRuntime(
     (refs.servicesRef.current![runtimeId] ?? []).map(async (svc) => {
       let state = svc.state;
       try {
-        state = await api.getServiceConfig(scope, svc);
+        state = withoutLiveState(await api.getServiceConfig(scope, svc));
       } catch {
         // The server it leaves did not answer: the board's last word on the
         // service is the most that can travel.

@@ -355,3 +355,29 @@ describe("saving a board that named a remote", () => {
     expect(saved!.runtimes[0]).toMatchObject({ url: "http://h:8080" });
   });
 });
+
+describe("saving a board while somebody is using it", () => {
+  it("keeps what a service is set to and not what is going on in it", async () => {
+    const saved = await serializeBoard({
+      runtimesRef: asRef([{ id: "rt", name: "RT", type: "rest", url: "http://h" }]),
+      servicesRef: asRef({ rt: [{ uuid: "inst", serviceId: "instrument" }] }),
+      scopesRef: asRef({ rt: {} }),
+      propsRef: asRef({
+        runtimeApis: {
+          rest: {
+            getServiceConfig: async () => ({
+              transport: { bpm: 120 },
+              live: { transport: { bpm: 93 } },
+              __hkpLive: ["live"],
+            }),
+          },
+        },
+      }),
+    } as unknown as BoardStateRefs);
+
+    expect(saved!.services.rt[0]).toMatchObject({ uuid: "inst" });
+    expect((saved!.services.rt[0] as any).state).toEqual({
+      transport: { bpm: 120 },
+    });
+  });
+});

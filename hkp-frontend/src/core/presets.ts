@@ -60,6 +60,7 @@ import {
 } from "../types";
 import { BoardStateRefs, getRuntimeScopeApi } from "./boardContextTypes";
 import { referencedSecrets } from "./secrets";
+import { withoutLiveState } from "../runtime/board/live";
 import { generatedParams, substituteParams } from "../runtime/board/params";
 
 /** The only format version there is. */
@@ -755,7 +756,7 @@ export async function readServiceState(
       `readServiceState() runtime api is missing: ${runtime.type}`,
     );
   }
-  return (await api.getServiceConfig(scope, service)) ?? {};
+  return withoutLiveState(await api.getServiceConfig(scope, service)) ?? {};
 }
 
 export type ApplyPresetResult = {

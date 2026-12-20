@@ -29,6 +29,7 @@ import {
 } from "./linkBlocks";
 import { getLocalBoard } from "../views/playground/common";
 import { AssetDescriptor, readBoardAssets } from "../runtime/board/assets";
+import { withoutLiveState } from "../runtime/board/live";
 import { loadSavedBoardViaPlatform } from "../platform/PlatformContext";
 import { toast } from "sonner";
 import {
@@ -457,7 +458,9 @@ export async function serializeBoard(
           // board gets. A secret is a reference in that state and stays one:
           // it was never substituted, so there is nothing here to put back.
           const config =
-            api && scope ? await api.getServiceConfig(scope, svc) : {};
+            api && scope
+              ? withoutLiveState(await api.getServiceConfig(scope, svc))
+              : {};
           const runtimeState = {
             ...runtime.state,
             ...scope?.serializeState?.(),

@@ -1,7 +1,7 @@
 # Playing a Readymade instrument from a DAW
 
-Status: planned 2026-12-20. Steps 1 to 3 are built, with the try-outs in a real
-DAW still to be done by hand; steps 4–6 are open. The proof of concept works: the
+Status: planned 2026-12-20. Steps 1 to 4 are built, with the try-outs in a real
+DAW still to be done by hand; steps 5 and 6 are open. The proof of concept works: the
 BLANK plugin (a repository of its own, `cbastuck/blank`) streams an
 `instrument` service hosted by hkp-rt into a DAW track, over HTTP, on one
 machine (`boards/remote-instrument-demo-board.json`).
@@ -46,8 +46,7 @@ for instruments running on a server.
 
 - BLANK already sends `sampleRate`, `channels`, `frameCount` and the transport
   with every `/render`, and `instrument` adopts them. The same values in the
-  board are only defaults, but they are reported as state, so a saved board
-  records the last session's tempo and beat.
+  board are only defaults.
 - A different sample rate reloads the plugin inside the first render request.
 - BLANK stores only address, block, buffer and enabled in the project. The sound
   is wherever the board's `presetState` was last captured.
@@ -307,7 +306,9 @@ Units are two tracks.
 
 ---
 
-## Step 4 — The board ☐
+## Step 4 — The board ◐
+
+Built 2026-12-20. Open: the board in the Readymade app with a real DAW, by hand.
 
 - The instrument's state in the board becomes `pluginFormat`, `pluginId` and an
   optional `presetState`.
@@ -323,6 +324,40 @@ Units are two tracks.
   instrument's state.
 
 Documentation: `services/instrument.md`, `services/http.md`, a page for the board.
+
+- ☑ what a caller plays with does not change the configuration, and a board saved
+  while somebody plays does not hold it;
+- ☑ the board in a browser, against a standalone hkp-rt and a scripted DAW: the
+  address, the track's name, the format and tempo, the plugin's UI, Close connection;
+- ☑ a member of a shared board is sent neither Close connection nor the plugin's UI;
+- ☐ in the Readymade app, with Logic and one VST3 host.
+
+**What building it showed**
+
+- **A save writes whatever a service reports**, so reporting the live values
+  separately was not enough. A service now lists such fields in `__hkpLive`, and
+  everything that copies a state leaves them out (`hkp-frontend/src/runtime/board/live.ts`).
+  `connectionStatus` is listed too.
+- **The live values are whatever the last caller brought.** They stay after the
+  track has gone, because the instrument does not know about the connection.
+  Setting a value on the board applies it at once; a DAW that is playing then says
+  its own again.
+- **A new sample rate used to write the sound into `presetState`**, so a DAW
+  connecting changed what the board saved. The captured sound now only goes to the
+  plugin that is loaded again. `presetState` changes when somebody sets it or asks
+  for `capturePreset`.
+- **A mount now answers one request per connection.** A browser showing the plugin's
+  UI reused that connection for the runtime's api on the same port, and the endpoint
+  answered it: Close connection got a 409. This affected a standalone hkp-rt, not
+  the app, where the endpoint has a port of its own. It is also the fix that hosting
+  behind a connection-reusing proxy needed.
+- The plugin's UI is for the owner only: it runs on a browser runtime, and a member
+  hosts none.
+
+**For step 5**
+
+- Setting a sample rate on the board loads the plugin again without capturing its
+  sound first, so an edit made in the plugin's UI is lost. A caller's new rate keeps it.
 
 ---
 
@@ -392,9 +427,6 @@ Not part of this work. Recorded because steps 1–6 must not block it.
   all have the same name.
 - **One process per instrument.** Today they share one, so a crash in one plugin
   stops everybody's.
-- **hkp-rt behind a connection-reusing proxy** needs a fix before it serves more
-  than one endpoint publicly. Details are in the private findings
-  (`private-plans/SECURITY-OPEN-FINDINGS.md`).
 - **Bandwidth:** about 3 Mbit/s per stereo track at 48 kHz.
 
 ---
