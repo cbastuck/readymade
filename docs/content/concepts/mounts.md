@@ -124,13 +124,18 @@ anything else is passed through to the REST api, which listens on loopback on a
 port nobody is told. Two things follow:
 
 - **One request per connection.** Who a connection belongs to is decided once,
-  so what is passed through to the api is marked `Connection: close`. A
-  WebSocket upgrade is passed through as one.
+  from its first request, and the next one may be for somebody else: a proxy
+  sends different callers' requests over the connections it keeps open. So a
+  mount answers with `Connection: close`, and what is passed through to the api
+  is marked so too. A WebSocket is the exception, and belongs to one caller for
+  as long as it is open; only a request for one is passed through as an upgrade.
+  Callers notice none of it, since the header is between a proxy and this server.
 - **The api still knows who is calling.** It trusts the machine's own UI without
   a token, by the caller's address — and passed through, everything comes from
   the same process. The front door says who the caller was in a header the api
   believes only beside a secret this process alone knows; both are removed from
-  anything a caller sent.
+  anything a caller sent. A request that arrives without them is not taken for a
+  local one, and needs a token.
 
 Mounted, `host` and `port` in a board are accepted and not acted on.
 `mountName` names the mount, defaulting to the service's id.

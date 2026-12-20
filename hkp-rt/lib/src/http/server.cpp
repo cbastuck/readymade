@@ -87,18 +87,23 @@ inline bool forwarded(const crow::request& req)
 // request another proxy says it passed on is from nowhere in particular, and
 // so never from this machine: behind nginx or Caddy on the same host every
 // caller would otherwise be a loopback one (origins.h).
+//
+// The front door says it of a connection's first request only. Anything that
+// reaches the api behind one without being vouched for is from nowhere either:
+// the address it shows is this process's own, whoever sent it.
 inline std::string callerAddress(const crow::request& req, const std::string& frontSecret)
 {
   if (forwarded(req))
   {
     return "";
   }
-  if (!frontSecret.empty() &&
-      req.get_header_value(FrontDoor::FRONT_HEADER) == frontSecret)
+  if (frontSecret.empty())
   {
-    return req.get_header_value(FrontDoor::CLIENT_HEADER);
+    return req.remote_ip_address;
   }
-  return req.remote_ip_address;
+  return req.get_header_value(FrontDoor::FRONT_HEADER) == frontSecret
+    ? req.get_header_value(FrontDoor::CLIENT_HEADER)
+    : "";
 }
 
 // What the server knows about who may call it from a browser: the origins it

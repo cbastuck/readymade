@@ -30,6 +30,10 @@ namespace hkp
  * reusing one connection for the api and then for a mount would otherwise have
  * its second request answered by whoever got the first.
  *
+ * Should another request reach the api on such a connection all the same — sent
+ * along with the first, say — nobody vouches for it, and the api takes it as
+ * coming from nowhere: it needs a token, however local the first one was.
+ *
  * The api server decides whom to trust partly by where a request comes from —
  * the machine's own UI is not asked for a token. Passed through, everything
  * comes from this process, so the caller's address is passed along in a header,

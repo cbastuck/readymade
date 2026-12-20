@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <boost/asio/connect.hpp>
 #include <boost/asio/io_context.hpp>
@@ -60,11 +61,21 @@ unsigned short freePort()
 class Listening
 {
 public:
-  explicit Listening(const std::string& allowedOrigins, AuthConfig auth = {})
+  // With `mounts`, the server is reached through its front door, as the
+  // standalone one is (http/front_door.h).
+  explicit Listening(const std::string& allowedOrigins, AuthConfig auth = {}, bool mounts = false)
     : m_app(std::make_shared<App>())
     , m_server(std::make_shared<Server>(m_app, "test-rt", allowedOrigins, "", std::move(auth)))
     , m_port(freePort())
   {
+    if (mounts)
+    {
+      Server::MountOptions options;
+      options.secret = "test";
+      options.externalHost = "127.0.0.1";
+      options.port = m_port;
+      m_server->enableMounts(std::move(options));
+    }
     m_thread = std::thread([this]() { m_server->start("127.0.0.1", m_port, "127.0.0.1"); });
     for (int attempt = 0; attempt < 200; ++attempt)
     {
@@ -157,6 +168,58 @@ public:
       reply.body.assign(std::istreambuf_iterator<char>(stream), {});
     }
     return reply;
+  }
+
+  // Sends `requests` one after the other on one connection, each once the answer
+  // to the one before it has begun, or all of them at once. Answers everything
+  // that came back until the server closed the connection or fell silent.
+  std::string converse(const std::vector<std::string>& requests, bool atOnce = false) const
+  {
+    boost::asio::io_context io;
+    tcp::socket socket(io);
+    socket.connect(tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), m_port));
+    socket.non_blocking(true);
+    std::string answers;
+    bool open = true;
+    const auto listen = [&]() {
+      auto quietSince = std::chrono::steady_clock::now();
+      while (open && std::chrono::steady_clock::now() - quietSince < std::chrono::milliseconds(700))
+      {
+        std::array<char, 4096> bytes;
+        boost::system::error_code error;
+        const auto read = socket.read_some(boost::asio::buffer(bytes), error);
+        if (read > 0)
+        {
+          answers.append(bytes.data(), read);
+          quietSince = std::chrono::steady_clock::now();
+        }
+        else if (error == boost::asio::error::would_block)
+        {
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        else
+        {
+          open = false;
+        }
+      }
+    };
+    std::string together;
+    for (const auto& request : requests)
+    {
+      together += request;
+      if (!atOnce && open)
+      {
+        boost::system::error_code ignored;
+        boost::asio::write(socket, boost::asio::buffer(request), ignored);
+        listen();
+      }
+    }
+    if (atOnce)
+    {
+      boost::asio::write(socket, boost::asio::buffer(together));
+      listen();
+    }
+    return answers;
   }
 
   Reply upgrade(const std::map<std::string, std::string>& headers = {},

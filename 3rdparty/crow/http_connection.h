@@ -115,6 +115,8 @@ namespace crow
             {
                 parser_.done();
                 need_to_call_after_handlers_ = true;
+                // Readymade: nothing more is read from this connection, so say so.
+                res.set_header("Connection", "close");
                 complete_request();
             }
         }
@@ -147,7 +149,9 @@ namespace crow
 
             req_.remote_ip_address = adaptor_.remote_endpoint().address().to_string();
 
-            add_keep_alive_ = req_.keep_alive;
+            // Readymade: upstream says Keep-Alive also on a connection it is about to
+            // close, and a proxy then sends somebody's next request into it.
+            add_keep_alive_ = req_.keep_alive && !req_.close_connection;
             close_connection_ = req_.close_connection;
 
             if (req_.check_version(1, 1)) // HTTP/1.1
@@ -384,6 +388,12 @@ namespace crow
             {
                 static std::string keep_alive_tag = "Connection: Keep-Alive";
                 buffers_.emplace_back(keep_alive_tag.data(), keep_alive_tag.size());
+                buffers_.emplace_back(crlf.data(), crlf.size());
+            }
+            else if (close_connection_) // Readymade: said as well as done
+            {
+                static std::string close_tag = "Connection: close";
+                buffers_.emplace_back(close_tag.data(), close_tag.size());
                 buffers_.emplace_back(crlf.data(), crlf.size());
             }
 

@@ -282,6 +282,63 @@ TEST_CASE("an upgrade is passed through as one", "[mounts][front-door]") {
   REQUIRE(passed.find("Upgrade: websocket\r\n") != std::string::npos);
 }
 
+TEST_CASE("only a WebSocket is passed through as an upgrade", "[mounts][front-door]") {
+  for (const std::string claim : {"Connection: Upgrade\r\n", "connection: keep-alive, upgrade\r\n",
+                                  "Connection: Upgrade\r\nUpgrade: h2c\r\n", "Upgrade: websocket\r\n"})
+  {
+    INFO(claim);
+    const auto passed = front_door::forApi(
+      "GET /runtimes HTTP/1.1\r\n" + claim + "\r\n", "s", "203.0.113.9");
+    REQUIRE(passed.find("Connection: close\r\n") != std::string::npos);
+    REQUIRE(passed.find("pgrade") == std::string::npos);
+  }
+}
+
+namespace
+{
+
+class TextService final : public Service
+{
+public:
+  explicit TextService(const std::string& id) : Service(id, "text") {}
+  std::string getServiceId() const override { return "text"; }
+  json getState() const override { return json::object(); }
+  Data process(Data) override { return Data(std::string("<p>hello</p>")); }
+};
+
+}
+
+TEST_CASE("a page served at a mount says its connection ends", "[mounts][front-door]") {
+  // Closing without saying so leaves a proxy to find out with somebody's next
+  // request, which it may not be able to send again.
+  using tcp = boost::asio::ip::tcp;
+  nested_fixture::NestedHost host;
+  host.mountBase = "http://127.0.0.1:1";
+  auto endpoint = std::make_shared<HttpServerSubservices>("mine");
+  host.addService(endpoint);
+  host.instances["page"] = std::make_shared<TextService>("page");
+  endpoint->configure(Data(json{
+    {"onRequest", json::array({{{"instanceId", "page"}, {"serviceId", "text"}}})},
+    {"bypass", false},
+  }));
+  REQUIRE(host.adopter);
+
+  boost::asio::io_context io;
+  tcp::acceptor acceptor(io, {boost::asio::ip::address_v4::loopback(), 0});
+  tcp::socket caller(io);
+  caller.connect(acceptor.local_endpoint());
+  host.adopter(MountedConnection{
+    acceptor.accept(), "GET / HTTP/1.1\r\nHost: h\r\n\r\n", "/hosted/mine"});
+
+  std::string answer;
+  boost::system::error_code ended;
+  boost::asio::read(caller, boost::asio::dynamic_buffer(answer), ended);
+  REQUIRE(answer.find("text/html") != std::string::npos);
+  REQUIRE(answer.find("<p>hello</p>") != std::string::npos);
+  REQUIRE(answer.find("Connection: close") != std::string::npos);
+  endpoint->shutdown();
+}
+
 TEST_CASE("a mount answers one request on a connection, and no other's",
           "[mounts][front-door]") {
   // A browser or a proxy sends its next request on the connection it has open,

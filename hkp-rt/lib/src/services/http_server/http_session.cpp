@@ -161,6 +161,7 @@ void Session::do_close(bool notify)
 void Session::sendDataAsync(json data)
 {
   auto res = createHttpResponse(data);
+  res->keep_alive(false);
   res_ = res; // Store the response so it lives until the async operation completes // TODO: this created issues with multiple requests around the same time
 
   m_eventSourceHeadersSent = true;
@@ -186,6 +187,7 @@ void Session::sendHtmlResponse(const std::string& html)
   res->set(http::field::content_type, "text/html; charset=utf-8");
   res->set(http::field::access_control_allow_origin, "*");
   res->body() = html;
+  res->keep_alive(false);
   res->prepare_payload();
   res_ = res;
   boost::beast::http::async_write(
@@ -202,6 +204,7 @@ void Session::sendJsonResponseWithCors(const json& data)
   res->set(http::field::content_type, "application/json");
   res->set(http::field::access_control_allow_origin, "*");
   res->body() = data.dump();
+  res->keep_alive(false);
   res->prepare_payload();
   res_ = res;
   boost::beast::http::async_write(

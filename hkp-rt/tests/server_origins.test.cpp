@@ -251,6 +251,65 @@ TEST_CASE("a request a proxy on this machine passed on is not local",
   REQUIRE(authed.upgrade({{"X-Forwarded-For", "203.0.113.9"}}).status != 101);
 }
 
+TEST_CASE("only a connection's first request is known to come from this machine",
+          "[server][origins][front-door]") {
+  // Behind the front door every request reaches the api from this process. A
+  // second one on a connection, which nobody vouched for, would look local
+  // whoever sent it, and need no token.
+  Listening rt("", jwtWithNobodyAllowed(), true);
+  const auto ask = [](const std::string& headers) {
+    return "GET /runtimes HTTP/1.1\r\nHost: 127.0.0.1\r\n" + headers + "\r\n";
+  };
+  const auto admitted = [](const std::string& answers) {
+    std::size_t count = 0;
+    for (auto at = answers.find("HTTP/1.1 200"); at != std::string::npos;
+         at = answers.find("HTTP/1.1 200", at + 1))
+    {
+      ++count;
+    }
+    return count;
+  };
+
+  REQUIRE(admitted(rt.converse({ask("")})) == 1);
+  for (const std::string claim : {"", "Connection: keep-alive\r\n", "Connection: Upgrade\r\n",
+                                  "Connection: keep-alive, Upgrade\r\n",
+                                  "Connection: Upgrade\r\nUpgrade: h2c\r\n"})
+  {
+    INFO(claim);
+    REQUIRE(admitted(rt.converse({ask(claim), ask("")})) == 1);
+    REQUIRE(admitted(rt.converse({ask(claim), ask("")}, true)) == 1);
+  }
+  REQUIRE(admitted(rt.converse({ask("Connection: Upgrade\r\nUpgrade: websocket\r\n"), ask("")})) == 0);
+
+  // The notification socket still opens through it.
+  REQUIRE(rt.upgrade().status == 101);
+}
+
+TEST_CASE("the api says that a connection ends with its answer",
+          "[server][front-door]") {
+  // A proxy believes what an answer says, and keeps a connection that is about
+  // to close for the next request, which then fails. Crow says Keep-Alive
+  // whatever it does next, unless changed (3rdparty/crow/http_connection.h).
+  Listening rt("", jwtWithNobodyAllowed(), true);
+
+  for (const std::string path : {"/runtimes", "/no-such-route"})
+  {
+    INFO(path);
+    const auto answer = rt.converse(
+      {"GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"});
+    REQUIRE(answer.find("Connection: close\r\n") != std::string::npos);
+    REQUIRE(answer.find("Keep-Alive") == std::string::npos);
+  }
+  // A preflight is answered like a route that is not there.
+  REQUIRE(rt.converse({"OPTIONS /runtimes HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"})
+            .find("Connection: close\r\n") != std::string::npos);
+  // Refused before any route is asked.
+  const auto refused = rt.converse(
+    {"GET /runtimes HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + kEvil + "\r\n\r\n"});
+  REQUIRE(refused.find("HTTP/1.1 401") == 0);
+  REQUIRE(refused.find("Connection: close\r\n") != std::string::npos);
+}
+
 TEST_CASE("a ticket opens the notification socket once, without a token in the address",
           "[server][origins][tickets]") {
   Listening rt("", jwtWithNobodyAllowed());

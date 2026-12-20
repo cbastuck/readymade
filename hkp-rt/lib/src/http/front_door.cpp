@@ -170,8 +170,12 @@ std::string forApi(const std::string& bytes, const std::string& frontSecret,
   const std::string frontName = lower(FrontDoor::FRONT_HEADER);
   const std::string clientName = lower(FrontDoor::CLIENT_HEADER);
 
+  // A connection stays open past its first request only as a WebSocket, so a
+  // request has to ask for one: `Connection: Upgrade` by itself is answered as
+  // plain HTTP, and the next request would follow it in.
+  bool namesUpgrade = false;
+  bool namesWebSocket = false;
   std::string out;
-  bool upgrade = false;
   std::size_t position = 0;
   bool first = true;
   while (position < headEnd)
@@ -196,13 +200,15 @@ std::string forApi(const std::string& bytes, const std::string& frontSecret,
     {
       continue;
     }
+    const std::string value = colon == std::string::npos ? "" : lower(line.substr(colon + 1));
     if (name == "connection")
     {
-      if (lower(line).find("upgrade") != std::string::npos)
-      {
-        upgrade = true;
-        out += line + "\r\n";
-      }
+      namesUpgrade = namesUpgrade || value.find("upgrade") != std::string::npos;
+      continue;
+    }
+    if (name == "upgrade")
+    {
+      namesWebSocket = namesWebSocket || value.find("websocket") != std::string::npos;
       continue;
     }
     if (name == "keep-alive" || name == "proxy-connection")
@@ -213,10 +219,9 @@ std::string forApi(const std::string& bytes, const std::string& frontSecret,
   }
   out += std::string(FrontDoor::FRONT_HEADER) + ": " + frontSecret + "\r\n";
   out += std::string(FrontDoor::CLIENT_HEADER) + ": " + clientAddress + "\r\n";
-  if (!upgrade)
-  {
-    out += "Connection: close\r\n";
-  }
+  out += namesUpgrade && namesWebSocket
+    ? "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+    : "Connection: close\r\n";
   out += "\r\n";
   out += bytes.substr(headEnd + 4);
   return out;
