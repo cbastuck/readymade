@@ -1,6 +1,6 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import HttpEndpointUI from "../ui/HttpEndpointUI";
 import NotificationTargets from "../../NotificationsTargets";
@@ -37,17 +37,18 @@ const STATE = {
 };
 
 /** The endpoint as a panel sees it, nested inside a sub-service of its own. */
-function endpointProps(address?: string) {
+function endpointProps(address?: string, extra: object = {}) {
   const notifications = new NotificationTargets();
+  const state = { ...STATE, ...extra };
   const service = {
     uuid: "feed-serve",
     address,
     serviceId: "http-server-subservices",
     serviceName: "Serve the feed",
     board: "RSS Aggregator",
-    state: STATE,
+    state,
     configure: vi.fn().mockResolvedValue(undefined),
-    getConfiguration: async () => STATE,
+    getConfiguration: async () => state,
     process: async () => {},
     destroy: async () => {},
     app: {
@@ -117,5 +118,51 @@ describe("the HTTP endpoint's panel", () => {
     });
 
     expect(await screen.findByText("reads: 7 · writes: 0")).toBeTruthy();
+  });
+
+  it("says who is connected, and closes the connection", async () => {
+    const { props, notifications } = endpointProps(undefined, {
+      connection: { path: "/connect", exclusive: true },
+      connectionStatus: { state: "free" },
+    });
+    render(<HttpEndpointUI {...props} />);
+
+    expect(await screen.findByText("Nobody is connected")).toBeTruthy();
+    expect(screen.queryByText("Close connection")).toBeNull();
+
+    act(() => {
+      notifications.notify(
+        { uuid: "feed-serve" },
+        { connectionStatus: { state: "connected", label: "Logic Pro – Track 3" } },
+      );
+    });
+    expect(
+      await screen.findByText("Connected: Logic Pro – Track 3"),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByText("Close connection"));
+    expect(props.service.configure).toHaveBeenCalledWith({
+      closeConnection: true,
+    });
+  });
+
+  it("can free an endpoint that is kept for a client that dropped out", async () => {
+    const { props } = endpointProps(undefined, {
+      connectionStatus: { state: "reserved", label: "Track 3", seconds: 4 },
+    });
+    render(<HttpEndpointUI {...props} />);
+
+    expect(
+      await screen.findByText("Track 3 lost its connection and may come back"),
+    ).toBeTruthy();
+    expect(screen.getByText("Close connection")).toBeTruthy();
+  });
+
+  it("says nothing of a connection where the endpoint takes none", async () => {
+    const { props } = endpointProps();
+    render(<HttpEndpointUI {...props} />);
+
+    expect(await screen.findByText("onRequest")).toBeTruthy();
+    expect(screen.queryByText("Nobody is connected")).toBeNull();
   });
 });

@@ -66,6 +66,7 @@ add_executable(hkp-rt-service-tests
   http_response_origin.test.cpp
   http_server_lifecycle.test.cpp
   http_stream.test.cpp
+  http_connection.test.cpp
   stream_broadcast.test.cpp
   message.test.cpp
   service_audio_encode.test.cpp

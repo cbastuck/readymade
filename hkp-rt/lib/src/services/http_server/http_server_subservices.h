@@ -19,6 +19,7 @@
 #include "../../published.h"
 #include "../../sub_runtime.h"
 #include "../../common/stream_broadcast.h"
+#include "./endpoint_connection.h"
 
 /**
  * Service Documentation
@@ -76,6 +77,18 @@
  * it has not been sent yet rather than holding up anyone else. One that stops
  * reading altogether for `stallTimeoutMs` is let go. Bytes, strings
  * and MixedData's binary are streamed; anything else a pass produces is not.
+ *
+ * **A connection gives the endpoint to one client.** With `connection` declared,
+ *
+ *     { "connection": { "path": "/connect", "exclusive": true, "open": ["/ui"] } }
+ *
+ * a WebSocket opened on that path is the connection, and whoever opens it has
+ * the endpoint until they leave. Each message `{ "type": "render", … }` runs
+ * `onRequest` as a `POST /render` with the rest of the message as its body, and
+ * the answers go back on the socket in order. Meanwhile other callers get a 409
+ * naming the client, over HTTP too, except on the paths in `open`. Configuring
+ * `{ "closeConnection": true }` ends it. The services behind the endpoint know
+ * nothing of this: see EndpointConnection.
  */
 namespace hkp {
 
@@ -142,7 +155,8 @@ public:
   static std::string serviceId() { return "http-server-subservices"; }
   static std::vector<std::string> capabilities() { return {"subservices"}; }
 
-  explicit HttpServerSubservices(const std::string& instanceId);
+  explicit HttpServerSubservices(const std::string& instanceId,
+                                 EndpointConnection::Times connectionTimes = {});
   ~HttpServerSubservices();
 
   // The threads answering requests run the services nested here, and those
@@ -198,6 +212,15 @@ private:
                   const std::string& method);
   void publishToStream(const Data& data);
 
+  // Whether this request is about the connection — asking for it, or refused
+  // because of it; answers it if so.
+  bool answeredByConnection(const std::shared_ptr<Session>& session, const std::string& requestPath);
+  // A message of the connected client, see EndpointConnection::Run.
+  void runMessage(const std::string& type, const json& body, const json& headers,
+                  const std::function<void(const Data&)>& reply);
+  // What `onRequest` makes of a request, or nothing without such a pipeline.
+  std::optional<Data> handle(const Data& request, const ProcessContext& run);
+
   // An answer whose `body` is an `hkp-asset://` reference, with the asset's
   // content in its place and its media type unless the answer names one.
   // Resolved as the answer is written, so what the endpoint serves is whatever
@@ -246,6 +269,9 @@ private:
   // The most recent chunk, which is what a Range probe is answered from.
   StreamChunk m_lastChunk;
   StreamBroadcast m_broadcast;
+  // Guarded by m_streamMutex too, and for the same reason.
+  std::optional<EndpointConnectionConfig> m_connectionConfig;
+  std::shared_ptr<EndpointConnection> m_connection;
   // What this endpoint's mount is called; empty means its own id. With the
   // board and the runtime it is what the address is derived from.
   std::string m_mountName;

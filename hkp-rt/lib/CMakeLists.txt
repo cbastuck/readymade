@@ -139,6 +139,8 @@ target_sources(${PROJECT_NAME}
       src/services/http_server/http_listener.cpp
       src/services/http_server/http_session.cpp
       src/services/http_server/http_stream_listener.cpp
+      src/services/http_server/endpoint_connection.cpp
+      src/services/http_server/connection_session.cpp
       src/services/http_client.cpp
       src/services/text_generation.cpp
       src/services/speech_to_text.cpp

@@ -29,6 +29,10 @@
         "state": {
           "bypass": false,
           "port": 8892,
+          "connection": {
+            "path": "/connect",
+            "exclusive": true
+          },
           "onRequest": [
             {
               "instanceId": "inst",

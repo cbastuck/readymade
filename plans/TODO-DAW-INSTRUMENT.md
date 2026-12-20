@@ -1,7 +1,7 @@
 # Playing a Readymade instrument from a DAW
 
-Status: planned 2026-12-20. Steps 1 and 2 are built, with the try-outs in a real
-DAW still to be done by hand; steps 3–6 are open. The proof of concept works: the
+Status: planned 2026-12-20. Steps 1 to 3 are built, with the try-outs in a real
+DAW still to be done by hand; steps 4–6 are open. The proof of concept works: the
 BLANK plugin (a repository of its own, `cbastuck/blank`) streams an
 `instrument` service hosted by hkp-rt into a DAW track, over HTTP, on one
 machine (`boards/remote-instrument-demo-board.json`).
@@ -49,8 +49,6 @@ for instruments running on a server.
   board are only defaults, but they are reported as state, so a saved board
   records the last session's tempo and beat.
 - A different sample rate reloads the plugin inside the first render request.
-- BLANK's HTTP client is written on plain sockets and has no TLS at all; an
-  `https://` address is refused while parsing.
 - BLANK stores only address, block, buffer and enabled in the project. The sound
   is wherever the board's `presetState` was last captured.
 - A coordinator keeps the board, not its live state. A sound edited in the
@@ -170,9 +168,8 @@ track to the sample, with a hosted plugin that has latency of its own.
 
 **What building it showed**
 
-- **`format` goes over HTTP until step 3**, as `POST /format` on the instrument,
-  with the body and the answer planned for the message. Step 3 only has to move it
-  to the socket. The body has no `maxFrames`: the instrument takes any size.
+- **`format` has no `maxFrames`**: the instrument takes any size. It came as
+  `POST /format` on the instrument, and is a message since step 3.
 - **The SDK's AU wrapper does not tell the host.** It uses a call that only
   delivers parameter changes, so an Audio Unit host never heard of a new latency.
   BLANK patches that (`vst3sdk-auwrapper-latency.patch`).
@@ -182,31 +179,19 @@ track to the sample, with a hosted plugin that has latency of its own.
   it, and has to ask again.
 - **The host is told once per value**, never during a bounce, and not at all when
   it asked by itself in between.
-- **A buffer of one round trip is not enough, it takes two.** Only one request is
-  under way at a time: while it is, the host plays for another round trip, and only
-  the request after it brings that back. The suggestion counts with two. Step 3
-  sends requests before earlier answers arrived, which brings it down to about one,
-  so the suggestion (`suggestedBufferMs`) has to change with it.
-- **Another plugin on the board is noticed by asking again every second**, only
-  while playing in real time and only where the buffer has room for it. Step 3 can
-  drop that and let the instrument say so over the socket.
-- **A plugin that changes its own latency while connected** (oversampling switched
-  on) is not reported before the next connect, as planned above. Whether it should
-  be is an open question.
-
-**For step 3**
-
-- BLANK connects only once the host processes audio, so the plugin's latency is
-  unknown until then. A project that is opened and bounced at once bounces without
-  it. Connecting as soon as the plugin is there would fix it, and so would keeping
-  the last latency in the project (step 5).
-- A request never asks for more than 16 request blocks, 85 ms with the default of
-  256 frames. Over a longer round trip no buffer is large enough, only a larger
-  block.
+- **A buffer has to hold the longest round trip.** It took two while only one
+  request was under way at a time; since step 3 one is enough, and the suggestion
+  (`suggestedBufferMs`) is the longest round trip plus 15 ms.
+- **Another plugin on the board is noticed by asking again every second.** The same
+  question finds a plugin that changed its own latency, which is told to the host
+  at once (decided with step 3).
 
 ---
 
-## Step 3 — The connection ☐
+## Step 3 — The connection ◐
+
+Built 2026-12-20. Open: everything below in a real DAW and over a real network, by
+hand, and BLANK's TLS on Windows, which has not been compiled yet.
 
 ### In the endpoint (`http-server-subservices`, hkp-rt)
 
@@ -227,8 +212,10 @@ refused, otherwise a second caller still moves the instrument on.
 | --- | --- | --- |
 | `connect` `{ label, key? }` | BLANK → | who is asking, e.g. "Logic – Track 3" |
 | `connected` `{ key }` | → BLANK | or closed with *in use by "Track 3"* |
-| `format` `{ sampleRate, channels, maxFrames, offline }` | BLANK → | answered with plugin name and latency |
-| `render` `{ frameCount, transport, midi, reset? }` | BLANK → | answered with one binary frame of float32 |
+| `label` `{ label }` | BLANK → | the track was renamed; no answer |
+| `format` `{ sampleRate, channels, offline }` | BLANK → | answered with plugin name and latency |
+| `render` `{ frameCount, sampleRate, channels, offline, transport, transportChanges?, midi, reset? }` | BLANK → | answered with one binary frame of float32 |
+| `answer` `{ body, status? }` | → BLANK | an answer that is not bytes, e.g. an error |
 | `bye` | BLANK → | frees the endpoint at once |
 
 Messages may be sent before earlier answers arrived, so a round trip no longer
@@ -263,7 +250,7 @@ After a DAW crash the wait is 30 s at most.
 ### TLS
 
 `wss://` and `https://` through the operating system, which brings the trusted
-roots and certificate checks: Network.framework on macOS, WinHTTP on Windows,
+roots and certificate checks: Network.framework on macOS, Schannel on Windows,
 behind one small interface that the audio and UI clients share.
 
 hkp-rt keeps speaking plain HTTP behind a proxy that ends TLS
@@ -275,6 +262,48 @@ public.
 recovers alone; Close connection stays closed; a duplicated track does not
 disturb the first; a certificate that is expired or for another host is refused;
 and all of it passes through a TLS proxy.
+
+- ☑ a second track is refused by name, and a duplicated one does not disturb the
+  first;
+- ☑ ten seconds without network recover alone;
+- ☑ Close connection stays closed;
+- ☑ a certificate that is expired, for another host or from an unknown issuer is
+  refused;
+- ☑ all of it through a TLS proxy;
+- ☐ in Logic and one VST3 host, over a real network and a real proxy;
+- ☐ on Windows.
+
+The ticked ones are checked on macOS with BLANK's `run-tls.sh`, against hkp-rt
+behind a small TLS proxy made for the test, and with `run-au.sh`, where two Audio
+Units are two tracks.
+
+**What building it showed**
+
+- **Schannel instead of WinHTTP.** WinHTTP is a whole HTTP client and not a stream
+  of bytes, so Windows would have needed its own second copy of the HTTP and the
+  WebSocket code. As a stream, TLS is the only thing that differs per system.
+- **The latency is asked for once a second, not announced.** That is also how BLANK
+  notices that a connection is dead, also while the host has the plugin
+  deactivated. The endpoint would otherwise need a way for a service behind it to
+  speak first.
+- **The plugin UI has to get in beside the connection.** It comes over HTTP from
+  the same BLANK, so `connection` has `open`, paths that go on answering others,
+  by default `/ui`.
+- **Three close codes** say whether trying again makes sense: `4409` in use and
+  `4410` closed by the board end it, `4423` reserved does not.
+- **BLANK has no HTTP `/render` any more.** An endpoint without `connection` is an
+  error that says so.
+- **BLANK connects as soon as the plugin is there**, before the host processes
+  audio, so the latency is known before the first playback.
+- **An Audio Unit did not hear the track's name.** The SDK's wrapper drops it;
+  BLANK patches that (`vst3sdk-auwrapper-trackname.patch`).
+
+**For step 4**
+
+- Close connection in the facade has to be `"visibleTo": "owner"`: a member may ask
+  for whatever the facade they are sent asks for.
+- `connectionStatus` is live and reported with the state, so it must not be saved
+  with the board either.
 
 ---
 
@@ -370,11 +399,9 @@ Not part of this work. Recorded because steps 1–6 must not block it.
 
 ---
 
-## Open questions
+## Questions answered 2026-12-20
 
-1. Is 30 s the right time to keep an endpoint reserved after a drop?
-2. May a member of a shared board close a connection, or only its owner?
-   Recommended: only the owner.
-3. A plugin changes its own latency while connected: tell the DAW at once, which may
-   interrupt playback, or at the next connect as now?
-   Recommended: at once. It is rare, and until then the track is late.
+1. An endpoint stays reserved for 30 s after a drop.
+2. Only the owner of a shared board may close a connection, not a member.
+3. A plugin that changes its own latency while connected: the DAW is told at once,
+   although it may interrupt playback. It is rare, and until then the track is late.

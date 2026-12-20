@@ -145,7 +145,8 @@ std::optional<HttpStreamConfig> parseHttpStreamConfig(const nlohmann::json& valu
   return config;
 }
 
-HttpServerSubservices::HttpServerSubservices(const std::string& instanceId)
+HttpServerSubservices::HttpServerSubservices(const std::string& instanceId,
+                                             EndpointConnection::Times connectionTimes)
   : Service(instanceId, serviceId())
   , m_impl(std::make_shared<HttpServerImpl>())
 {
@@ -160,6 +161,12 @@ HttpServerSubservices::HttpServerSubservices(const std::string& instanceId)
   m_broadcast.onListenersChanged([this](std::size_t count) {
     sendNotification(json{{"listeners", count}});
   });
+  m_connection = std::make_shared<EndpointConnection>(
+    m_impl->getIOContext(),
+    [this](const std::string& type, const json& body, const json& headers,
+           const std::function<void(const Data&)>& reply) { runMessage(type, body, headers, reply); },
+    [this]() { sendNotification(json{{"connectionStatus", m_connection->describe()}}); },
+    connectionTimes);
   m_impl->setOnSessionOpenedCallback(
     [this](std::shared_ptr<Session> session, const std::string& path, const std::string& method) {
       onNewSession(session, path, method);
@@ -178,6 +185,7 @@ void HttpServerSubservices::shutdown()
   m_mount.release();
   m_impl->stop();
   m_broadcast.closeAll();
+  m_connection->abandon();
   Service::shutdown();
 }
 
@@ -223,7 +231,7 @@ void HttpServerSubservices::onNewSession(std::shared_ptr<Session> session,
   json query;
   splitTarget(path, requestPath, query);
 
-  if (joinStream(session, requestPath, method))
+  if (answeredByConnection(session, requestPath) || joinStream(session, requestPath, method))
   {
     return;
   }
@@ -289,16 +297,7 @@ void HttpServerSubservices::onNewSession(std::shared_ptr<Session> session,
   // Without a handler the rest of the board is the handler instead, and its
   // result is the answer.
   const auto requestRun = ProcessContext::newRun("mount");
-  std::optional<Data> handled;
-  if (const auto handler = entryFor(HttpEntry::kOnRequest); handler && !handler->empty())
-  {
-    handled = parentHost()
-      ? parentHost()->withContext(requestRun, [&handler, &data]() {
-          return handler->process(data);
-        })
-      : handler->process(data);
-  }
-  if (handled)
+  if (const auto handled = handle(data, requestRun))
   {
     const Data& answer = *handled;
     Data served = resolveAssetBody(answer);
@@ -322,6 +321,79 @@ void HttpServerSubservices::onNewSession(std::shared_ptr<Session> session,
     Data served = resolveAssetBody(result);
     session->sendDataSync(served);
   });
+}
+
+std::optional<Data> HttpServerSubservices::handle(const Data& request, const ProcessContext& run)
+{
+  const auto handler = entryFor(HttpEntry::kOnRequest);
+  if (!handler || handler->empty())
+  {
+    return std::nullopt;
+  }
+  const auto process = [&handler, &request]() { return handler->process(request); };
+  return parentHost() ? parentHost()->withContext(run, process) : process();
+}
+
+bool HttpServerSubservices::answeredByConnection(const std::shared_ptr<Session>& session,
+                                                 const std::string& requestPath)
+{
+  std::optional<EndpointConnectionConfig> config;
+  {
+    std::lock_guard<std::mutex> lock(m_streamMutex);
+    config = m_connectionConfig;
+  }
+  if (!config)
+  {
+    return false;
+  }
+  const auto refuse = [&session](int status, const std::string& error) {
+    Data answer(json{{"meta", {{"status", status}, {"contentType", "application/json"}}},
+                     {"body", {{"error", error}}}});
+    session->sendDataSync(answer);
+    return true;
+  };
+
+  if (requestPath == config->path)
+  {
+    if (!session->asksForWebSocket())
+    {
+      return refuse(426, "this is where a client connects, with a WebSocket");
+    }
+    m_connection->adopt(session, filterRequestHeaders(session->getRequestHeaders(), m_forwardHeaders));
+    return true;
+  }
+
+  const bool open = std::any_of(config->open.begin(), config->open.end(), [&requestPath](const std::string& path) {
+    return requestPath.compare(0, path.size(), path) == 0
+      && (requestPath.size() == path.size() || path.back() == '/' || requestPath[path.size()] == '/');
+  });
+  if (open)
+  {
+    return false;
+  }
+  const auto occupied = m_connection->occupiedBy();
+  return occupied && refuse(409, *occupied);
+}
+
+void HttpServerSubservices::runMessage(const std::string& type, const json& body, const json& headers,
+                                       const std::function<void(const Data&)>& reply)
+{
+  const Data request(json{
+    {"meta", {{"method", "POST"}, {"path", "/" + type}, {"query", json::object()}, {"headers", headers},
+              {"contentType", "application/json"}}},
+    {"body", body},
+  });
+  const auto run = ProcessContext::newRun("mount");
+  const auto handled = handle(request, run);
+  if (!handled)
+  {
+    // The services after this one cannot stand in for it: they answer when they
+    // are done, if at all, and the answers here go back in order.
+    reply(Data(json{{"error", "the endpoint has no onRequest pipeline to answer a message"}}));
+    return;
+  }
+  reply(resolveAssetBody(*handled));
+  nextInRun(*handled, run);
 }
 
 Data HttpServerSubservices::resolveAssetBody(const Data& answer)
@@ -475,6 +547,32 @@ json HttpServerSubservices::configure(Data data)
     }
   }
 
+  // `null` ends the connection as it ends the stream, and for good: there is
+  // nothing left to come back to.
+  if (buf->contains("connection"))
+  {
+    std::string problem;
+    auto declared = parseEndpointConnectionConfig((*buf)["connection"], problem);
+    bool ended = false;
+    {
+      std::lock_guard<std::mutex> lock(m_streamMutex);
+      ended = m_connectionConfig && !declared;
+      m_connectionConfig = declared;
+    }
+    if (ended)
+    {
+      m_connection->close();
+    }
+    if (!problem.empty())
+    {
+      sendNotification(json{{"error", problem}});
+    }
+  }
+  if (buf->contains("closeConnection") && (*buf)["closeConnection"] == true)
+  {
+    m_connection->close();
+  }
+
   // An edit aimed at one named entry. The unscoped verbs below cannot say which
   // pipeline they mean once there is more than one.
   if (buf->contains("configurePipeline") && (*buf)["configurePipeline"].is_object())
@@ -605,6 +703,15 @@ json HttpServerSubservices::getState() const
       state["listenerDetails"] = details;
       // Where a player connects. Empty while nothing is listening for it.
       state["streamUrl"] = streamUrlAt(m_url, m_stream->path);
+    }
+    if (m_connectionConfig)
+    {
+      state["connection"] = json{
+        {"path", m_connectionConfig->path},
+        {"exclusive", true},
+        {"open", m_connectionConfig->open},
+      };
+      state["connectionStatus"] = m_connection->describe();
     }
   }
 
@@ -832,6 +939,16 @@ bool HttpServerSubservices::stop()
   // After the server's thread has stopped, so the connections are closed here
   // rather than by handlers that would not run until a restart.
   m_broadcast.closeAll();
+  m_connection->abandon();
+  bool connects = false;
+  {
+    std::lock_guard<std::mutex> lock(m_streamMutex);
+    connects = m_connectionConfig.has_value();
+  }
+  if (connects)
+  {
+    sendNotification(json{{"connectionStatus", m_connection->describe()}});
+  }
   return stopped;
 }
 

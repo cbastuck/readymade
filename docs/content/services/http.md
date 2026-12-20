@@ -396,6 +396,65 @@ collecting it first.
 
 Available on hkp-rt and hkp-node.
 
+### A connection: one client at a time
+
+An endpoint can belong to one client for as long as that client stays, which is
+how a DAW track plays an [instrument](./instrument.md#playing-it-from-a-daw):
+
+```json
+{
+  "connection": { "path": "/connect", "exclusive": true },
+  "onRequest": [ { "serviceId": "instrument", "state": { … } } ]
+}
+```
+
+| `connection` | Default | What it is |
+|---|---|---|
+| `path` | — | where a client opens its WebSocket; declaring it is what turns the connection on |
+| `exclusive` | `true` | the only kind there is so far |
+| `open` | `["/ui"]` | paths, each with everything below it, that go on answering other callers while somebody is connected |
+
+**Messages.** The client says who it is, and is let in or not. After that every
+message runs `onRequest` like a `POST` to the path its `type` names, with the rest
+of the message as the body:
+
+| Message | Answer |
+|---|---|
+| `{ "type": "connect", "label": "Logic Pro – Track 3", "key"? }` | `{ "type": "connected", "key": "…" }`, or the socket is closed |
+| `{ "type": "render", … }`, any other type | bytes as one binary frame, anything else as `{ "type": "answer", "body": …, "status"? }` |
+| `{ "type": "label", "label": "…" }` | none; the client has another name now |
+| `{ "type": "bye" }` | none; the endpoint is free at once |
+
+Answers come in the order of the messages, and a client need not wait for one
+before it sends the next. A message needs an `onRequest` pipeline: the services
+after the endpoint do not stand in for it, as they do for a request over HTTP.
+
+**Others are turned away.** While a client has the endpoint, a second one is
+refused by name, and a plain request gets a `409` with
+`{ "error": "in use by \"Logic Pro – Track 3\"" }`, except on the `open` paths.
+
+**A client that drops out may come back.** Without a `bye` the endpoint stays
+reserved for 30 seconds for whoever has the key from `connected`. After a change
+of network the old socket can still look open. Then the old client is asked for a
+sign of life, and the one with the key replaces it after two seconds without one.
+
+| Closed with | Because | Try again? |
+|---|---|---|
+| `4409` | somebody else is connected | no |
+| `4410` | the connection was closed on the board | no |
+| `4423` | the endpoint is reserved for a client that dropped out | later |
+
+The panel shows who is connected, with a **Close connection** button. Anything
+else can do the same by configuring `{ "closeConnection": true }`, which also ends
+a reservation. The state reports `connectionStatus`:
+`{ "state": "free" | "connected" | "reserved", "label"?, "seconds"? }`. Setting
+`connection` to `null` ends it as well.
+
+Without `connection` nothing of this applies, and a request to the connection's
+path that does not ask for a WebSocket gets a `426`.
+
+Available on hkp-rt.
+
 ### The older spelling
 
 Boards written before the entry points had names carry a `mode` beside a single

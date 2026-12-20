@@ -143,6 +143,12 @@ public:
   // exchange — a stream (see HttpStreamListener). Use only on its strand.
   boost::beast::tcp_stream& tcpStream() { return stream_; }
 
+  // Hands over the connection and the request it was opened with, to answer it
+  // as something other than HTTP — a WebSocket. Nothing else works after this.
+  boost::beast::http::request<boost::beast::http::string_body> takeRequest() { return parser_->release(); }
+  boost::beast::tcp_stream takeStream() { return std::move(stream_); }
+  bool asksForWebSocket() const { return boost::beast::websocket::is_upgrade(parser_->get()); }
+
   void sendHtmlResponse(const std::string& html);
   void sendJsonResponseWithCors(const json& data);
   void sendCorsPreflightResponse();

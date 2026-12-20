@@ -29,6 +29,7 @@ export default function HttpEndpointUI(props: ServiceUIProps) {
   const [streamUrl, setStreamUrl] = useState("");
   const [listeners, setListeners] = useState(0);
   const [listenerDetails, setListenerDetails] = useState<ListenerDetail[]>([]);
+  const [connection, setConnection] = useState<ConnectionStatus | null>(null);
 
   const { service } = props;
 
@@ -67,6 +68,10 @@ export default function HttpEndpointUI(props: ServiceUIProps) {
     }
     if (Array.isArray(state.listenerDetails)) {
       setListenerDetails(state.listenerDetails);
+    }
+    // An endpoint that declares no connection leaves it out of its full state.
+    if (state.connectionStatus || carriesPipelines(state)) {
+      setConnection(state.connectionStatus ?? null);
     }
   }, []);
 
@@ -140,6 +145,22 @@ export default function HttpEndpointUI(props: ServiceUIProps) {
           </ul>
         )}
 
+        {connection && (
+          // The one client that has the endpoint to itself, if there is one.
+          <div className="flex items-center gap-2 text-xs text-neutral-500">
+            <span className="flex-1 break-words">{describe(connection)}</span>
+            {connection.state !== "free" && (
+              <button
+                type="button"
+                className="rounded border border-neutral-300 px-2 py-0.5 hover:bg-neutral-100"
+                onClick={() => void edit({ closeConnection: true })}
+              >
+                Close connection
+              </button>
+            )}
+          </div>
+        )}
+
         <NamedPipelinesPanel
           service={service}
           sections={sections}
@@ -173,6 +194,21 @@ type ListenerDetail = {
   droppedChunks: number;
   range?: string;
 };
+
+/** Who has the endpoint, as the runtime reports it. */
+type ConnectionStatus = {
+  state: "free" | "connected" | "reserved";
+  label?: string;
+};
+
+function describe({ state, label }: ConnectionStatus): string {
+  if (state === "connected") {
+    return `Connected: ${label}`;
+  }
+  return state === "reserved"
+    ? `${label} lost its connection and may come back`
+    : "Nobody is connected";
+}
 
 /** Whether a report says anything about the endpoint's pipelines at all. */
 function carriesPipelines(state: Record<string, unknown>): boolean {
