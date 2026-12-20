@@ -6,7 +6,7 @@ Built in the playground, deployed to a coordinator, opened at a
 readymadeit.com link. The first case is a news site for a small school project,
 and the parts it needs are ones many small full-stack apps need.
 
-Raised and decided 2026-12-20; nothing built yet.
+Raised and decided 2026-12-20; step 1 built the same day.
 
 ---
 
@@ -209,10 +209,11 @@ redirect already returns to the full address.
 
 Each is usable by itself. Steps 1–5 are the first version worth showing.
 
-- [ ] **1. The board with what exists.** Tables, statements, pictures over the
+- [x] **1. The board with what exists.** Tables, statements, pictures over the
       mount (by address, no upload), reading and writing through existing
       widgets, plain. Deploy it and use it as two people. *This proves the
       backend and the sharing before any widget is built.*
+      Built 2026-12-20, see "What step 1 found".
 - [ ] **2. `markdown` and `image` widgets.**
 - [ ] **3. `repeat` as a carousel.**
 - [ ] **4. `form`, with the picture upload.** The largest step.
@@ -234,6 +235,32 @@ widget's process targets and sources.
 For the board: a test of its statements (as the meeting poll has), a docs page
 in `docs/content/boards/`, the demo catalogue, and a journey in `e2e/tests/cloud`:
 one member publishes, another reads it.
+
+### What step 1 found
+
+Deployed to a local coordinator and used by the owner on a desktop and one
+member on a phone-sized page, both signed in with verified tokens: each wrote,
+the member edited the owner's article, the owner deleted the member's. The
+member was sent no address and no statement.
+
+- **One entry point, not four.** Everything enters at `newsroom`, the Map that
+  knows the pictures' address, and an `intent` says what is meant, as in the
+  meeting poll. Entering lower down would skip that Map.
+- **A bare read-only `storage` lists its files.** `GET /` on its mount answers
+  with every file name, so one picture link would have opened all of them. A Map
+  in front of it only ever asks to read one path. Step 4 has to keep it.
+- **A draft row per person** stands in for the form: title, date and picture are
+  saved as they are set, the text goes with Publish. Dropping the row is what
+  closes the form, so it closes only on success. Step 4 replaces all of it, and
+  the `draft` table can then go unused.
+- **The table is as planned, with stricter checks**: a date has to exist, and
+  `image` has to be a plain file name ending in jpg, jpeg, png or webp.
+- **The editor can lose characters** typed faster than the page redraws. It is
+  the shared editor and shows on the Notes board too, with no delay between
+  keys on a slowed CPU. Not fixed here.
+- **Open: the journey in `e2e/tests/cloud`.** That suite's server runs without
+  sign-in, so it has no member. It needs the identities the film config uses
+  (milestone 3 in `TODO-E2E.md`).
 
 ---
 

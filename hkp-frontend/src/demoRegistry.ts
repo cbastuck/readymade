@@ -36,6 +36,7 @@ import sqlExplorerNodeBoard from "../../boards/sql-explorer-node-board.json";
 import sqlImportBoard from "../../boards/sql-import-board.json";
 import rssAggregatorBoard from "../../boards/rss-demo-board.json";
 import meetingPollBoard from "../../boards/meeting-poll-demo-board.json";
+import newsSiteBoard from "../../boards/news-site-demo-board.json";
 import nestedRhythmBoard from "../../boards/nested-rhythm-demo-board.json";
 import timelineBoard from "../../boards/timeline-demo-board.json";
 import nightGrooveBoard from "../../boards/night-groove-demo-board.json";
@@ -93,6 +94,7 @@ const REGISTRY: Record<string, BoardDescriptor> = {
   "sql-import": sqlImportBoard as BoardDescriptor,
   "rss-aggregator": rssAggregatorBoard as BoardDescriptor,
   "meeting-poll": meetingPollBoard as BoardDescriptor,
+  "news-site": newsSiteBoard as BoardDescriptor,
   "nested-rhythm": nestedRhythmBoard as BoardDescriptor,
   timeline: timelineBoard as BoardDescriptor,
   "night-groove": nightGrooveBoard as BoardDescriptor,

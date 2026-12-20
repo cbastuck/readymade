@@ -444,6 +444,14 @@ export const DEMO_CATALOG: DemoCatalogEntry[] = [
     },
   },
   {
+    slug: "news-site",
+    label: "News Site",
+    description:
+      "A small news site for a school project, a club or a team. The newest articles in a list, one to read, and a page to write them. Share it, and everybody on the list writes under their own name.",
+    icon: "📰",
+    tags: ["Needs Node", "SQL"],
+  },
+  {
     slug: "nested-rhythm",
     label: "Nested Rhythm",
     description:

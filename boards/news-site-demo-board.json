@@ -1,0 +1,872 @@
+{
+  "boardName": "News Site",
+  "description": "A small news site for a school project, a club or a team: the newest articles in a list, one article to read, and a page to write them. Deployed and shared, everybody on the board's member list can read, write, edit and delete, each under their own name. The author is the caller the server verified, never a field of the request, and a deleted article is only marked as deleted. Pictures are files served from an address of the board's own, which anybody who has a picture's link can open without signing in. Needs an hkp-node kept under the name `node`.",
+  "runtimes": [
+    {
+      "id": "node",
+      "name": "Newsroom",
+      "type": "rest",
+      "remote": "node",
+      "state": {
+        "wrapServices": false
+      }
+    }
+  ],
+  "services": {
+    "node": [
+      {
+        "uuid": "newsroom",
+        "serviceId": "map",
+        "serviceName": "Where the pictures are",
+        "state": {
+          "mode": "overwrite",
+          "template": {
+            "imageBase": "hkp-mount://node/images"
+          }
+        }
+      },
+      {
+        "uuid": "who-is-here",
+        "serviceId": "sql",
+        "serviceName": "Who is here",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "schema": "-- Who is who: an address, and what the board's member list called it the last\n-- time they came by. Everybody else is shown the name, never the address.\nCREATE TABLE IF NOT EXISTS writer (\n  email TEXT PRIMARY KEY,\n  name  TEXT\n);\n-- The whole table from the start, since sql has no migration. `status` is for\n-- an approval step later; `deletedAt` is what lets a deletion be undone.\nCREATE TABLE IF NOT EXISTS article (\n  id          TEXT PRIMARY KEY,\n  title       TEXT NOT NULL CONSTRAINT a_title CHECK (trim(title) <> ''),\n  date        TEXT NOT NULL CONSTRAINT a_real_date\n              CHECK (date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(date) IS date),\n  -- A file name in storage, never an address: JPEG, PNG or WebP.\n  image       TEXT NOT NULL DEFAULT '' CONSTRAINT a_picture_file_name\n              CHECK (image = '' OR (image NOT GLOB '*[^A-Za-z0-9._-]*' AND image GLOB '[A-Za-z0-9]*'\n                AND (image GLOB '*.jpg' OR image GLOB '*.jpeg' OR image GLOB '*.png' OR image GLOB '*.webp'))),\n  body        TEXT NOT NULL CONSTRAINT some_text CHECK (trim(body, ' ' || char(9, 10, 13)) <> ''),\n  status      TEXT NOT NULL DEFAULT 'published',\n  authorEmail TEXT,\n  authorName  TEXT,\n  updatedBy   TEXT,\n  createdAt   TEXT NOT NULL DEFAULT (datetime('now')),\n  updatedAt   TEXT NOT NULL DEFAULT (datetime('now')),\n  deletedAt   TEXT\n);\nCREATE INDEX IF NOT EXISTS article_newest ON article (date DESC, createdAt DESC);\n-- The article somebody is writing, one per person and seen by nobody else.\n-- Its title, date and picture are kept here as they are set; the text arrives\n-- with Publish.\nCREATE TABLE IF NOT EXISTS draft (\n  writer  TEXT PRIMARY KEY,\n  article TEXT NOT NULL,\n  isNew   INTEGER NOT NULL,\n  title   TEXT NOT NULL DEFAULT '',\n  date    TEXT NOT NULL,\n  image   TEXT NOT NULL DEFAULT '',\n  body    TEXT NOT NULL DEFAULT ''\n);\n-- The rules as sentences, so that a refusal has a reason to show a person.\nCREATE TRIGGER IF NOT EXISTS a_draft_has_a_writer\nBEFORE INSERT ON draft WHEN NEW.writer IS NULL\nBEGIN\n  SELECT RAISE(ABORT, 'sign in with a verified address to write');\nEND;\nCREATE TRIGGER IF NOT EXISTS a_draft_has_a_real_date\nBEFORE UPDATE OF date ON draft\nWHEN NOT (NEW.date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(NEW.date) IS NEW.date)\nBEGIN\n  SELECT RAISE(ABORT, 'write the date as year-month-day, such as 2026-12-20');\nEND;\nCREATE TRIGGER IF NOT EXISTS a_draft_names_a_picture_file\nBEFORE UPDATE OF image ON draft\nWHEN NOT (NEW.image = '' OR (NEW.image NOT GLOB '*[^A-Za-z0-9._-]*' AND NEW.image GLOB '[A-Za-z0-9]*'\n  AND (NEW.image GLOB '*.jpg' OR NEW.image GLOB '*.jpeg' OR NEW.image GLOB '*.png' OR NEW.image GLOB '*.webp')))\nBEGIN\n  SELECT RAISE(ABORT, 'a picture is a file name ending in .jpg, .jpeg, .png or .webp, not a web address');\nEND;\nCREATE TRIGGER IF NOT EXISTS an_article_has_an_author\nBEFORE INSERT ON article WHEN NEW.authorEmail IS NULL\nBEGIN\n  SELECT RAISE(ABORT, 'sign in with a verified address to publish');\nEND;\nCREATE TRIGGER IF NOT EXISTS an_article_has_a_title\nBEFORE INSERT ON article WHEN trim(NEW.title) = ''\nBEGIN\n  SELECT RAISE(ABORT, 'an article needs a title');\nEND;\nCREATE TRIGGER IF NOT EXISTS an_article_has_text\nBEFORE INSERT ON article WHEN trim(NEW.body, ' ' || char(9, 10, 13)) = ''\nBEGIN\n  SELECT RAISE(ABORT, 'an article needs some text');\nEND;\nCREATE TRIGGER IF NOT EXISTS a_change_names_who_made_it\nBEFORE UPDATE ON article WHEN NEW.updatedBy IS NULL\nBEGIN\n  SELECT RAISE(ABORT, 'sign in with a verified address to change an article');\nEND;\nCREATE TRIGGER IF NOT EXISTS a_deleted_article_is_not_changed\nBEFORE UPDATE ON article WHEN OLD.deletedAt IS NOT NULL AND NEW.deletedAt IS NOT NULL\nBEGIN\n  SELECT RAISE(ABORT, 'this article was deleted while you were writing');\nEND;",
+          "statement": "INSERT INTO writer (email, name)\nSELECT coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END), $caller_name\n WHERE coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END) IS NOT NULL\n-- A name is the member list's, and only a shared board has one: opened\n-- anywhere else, the name it gave last time stands.\nON CONFLICT (email) DO UPDATE SET name = coalesce(excluded.name, writer.name)"
+        }
+      },
+      {
+        "uuid": "start-article",
+        "serviceId": "sql",
+        "serviceName": "Start an article",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "INSERT INTO draft (writer, article, isNew, date)\nSELECT coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END), lower(hex(randomblob(16))), 1, date('now')\n WHERE $intent = 'start'\n-- An unfinished article is opened again rather than thrown away.\nON CONFLICT (writer) DO NOTHING"
+        }
+      },
+      {
+        "uuid": "edit-article",
+        "serviceId": "sql",
+        "serviceName": "Edit an article",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "INSERT INTO draft (writer, article, isNew, title, date, image, body)\nSELECT coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END), a.id, 0, a.title, a.date, a.image, a.body\n  FROM article a\n WHERE $intent = 'edit'\n   AND a.id = $id\n   AND a.status = 'published' AND a.deletedAt IS NULL\n-- Another article takes the desk; the one already on it stays as it is.\nON CONFLICT (writer) DO UPDATE\n   SET article = excluded.article, isNew = excluded.isNew, title = excluded.title,\n       date = excluded.date, image = excluded.image, body = excluded.body\n WHERE draft.article <> excluded.article"
+        }
+      },
+      {
+        "uuid": "change-draft",
+        "serviceId": "sql",
+        "serviceName": "Title, date and picture",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "UPDATE draft\n   SET title = CASE WHEN $intent = 'set-title' THEN trim(coalesce($value, '')) ELSE title END,\n       date  = CASE WHEN $intent = 'set-date'  THEN trim(coalesce($value, '')) ELSE date  END,\n       image = CASE WHEN $intent = 'set-image' THEN trim(coalesce($value, '')) ELSE image END\n WHERE $intent IN ('set-title', 'set-date', 'set-image')\n   AND writer = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END)"
+        }
+      },
+      {
+        "uuid": "save-article",
+        "serviceId": "sql",
+        "serviceName": "Publish",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "-- What is published is the writer's own draft with the text sent beside it, and\n-- the author is the caller: neither is a field of the request.\nINSERT INTO article (id, title, date, image, body, authorEmail, authorName)\nSELECT d.article, d.title, d.date, d.image, coalesce($body, ''),\n       d.writer, coalesce($caller_name, (SELECT name FROM writer WHERE email = d.writer))\n  FROM draft d\n WHERE $intent = 'publish'\n   AND d.writer = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END)\n-- An article that is already there keeps its author and says who changed it.\nON CONFLICT (id) DO UPDATE\n   SET title = excluded.title, date = excluded.date, image = excluded.image,\n       body = excluded.body, updatedBy = excluded.authorEmail, updatedAt = datetime('now')"
+        }
+      },
+      {
+        "uuid": "delete-article",
+        "serviceId": "sql",
+        "serviceName": "Delete an article",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "-- Marked, not removed: setting deletedAt back to NULL brings it back.\nUPDATE article\n   SET deletedAt = datetime('now'),\n       updatedBy = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END)\n WHERE $intent = 'delete'\n   AND id = $id\n   AND deletedAt IS NULL"
+        }
+      },
+      {
+        "uuid": "clear-desk",
+        "serviceId": "sql",
+        "serviceName": "Clear the desk",
+        "state": {
+          "mode": "run",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "-- Reached only once the article is in: a refused Publish stops above, and the\n-- draft stays.\nDELETE FROM draft\n WHERE $intent IN ('publish', 'discard')\n   AND writer = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END)"
+        }
+      },
+      {
+        "uuid": "the-draft",
+        "serviceId": "sql",
+        "serviceName": "The draft",
+        "state": {
+          "mode": "query",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "SELECT\n  d.article AS article,\n  CASE WHEN d.isNew = 1 THEN 'New article' ELSE 'Editing an article' END AS heading,\n  d.title AS title,\n  CASE WHEN d.title = '' THEN 'no title yet' ELSE d.title END AS titleLine,\n  d.date AS date,\n  d.image AS image,\n  CASE WHEN d.image = '' THEN 'none' ELSE d.image END AS imageLine,\n  d.body AS body,\n  CASE WHEN d.isNew = 1 THEN 'Publish “' || d.title || '” for everybody on this site?'\n       ELSE 'Publish your changes to “' || d.title || '”?' END AS publishPrompt\nFROM draft d\nWHERE d.writer = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END)"
+        }
+      },
+      {
+        "uuid": "desk",
+        "serviceId": "sql",
+        "serviceName": "The desk",
+        "state": {
+          "mode": "query",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "-- Always one row: what the Write page says, and whether the desk is free.\nSELECT\n  busy,\n  CASE\n    WHEN nobody = 1 THEN 'Sign in with a verified address to write.'\n    WHEN busy = 1 THEN 'Set the title, date and picture, write the text, then publish it.'\n    WHEN $intent = 'publish' THEN 'Published. It is on Read now.'\n    WHEN $intent = 'discard' THEN 'Dropped.'\n    ELSE 'Start an article, or open one on Read and press Edit.'\n  END AS hint\nFROM (SELECT\n  coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END) IS NULL AS nobody,\n  CASE WHEN coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END) IS NULL OR EXISTS (SELECT 1 FROM draft WHERE writer = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END)) THEN 1 ELSE 0 END AS busy)"
+        }
+      },
+      {
+        "uuid": "open-article",
+        "serviceId": "sql",
+        "serviceName": "The open article",
+        "state": {
+          "mode": "query",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "-- Always one row: the article asked for, or the newest while none is.\nWITH\n  asked(id) AS (SELECT coalesce($articleId, '')),\n  shown(id) AS (\n    SELECT CASE\n      WHEN asked.id <> '' THEN asked.id\n      ELSE (SELECT a.id FROM article a WHERE a.status = 'published' AND a.deletedAt IS NULL\n             ORDER BY a.date DESC, a.createdAt DESC, a.rowid DESC LIMIT 1)\n    END FROM asked\n  )\nSELECT\n  coalesce(a.id, '') AS id,\n  CASE WHEN a.id IS NULL THEN 1 ELSE 0 END AS missing,\n  coalesce(a.title, CASE WHEN asked.id <> '' THEN 'This article is no longer here'\n                         ELSE 'Nothing published yet' END) AS title,\n  coalesce(a.body, CASE WHEN asked.id <> '' THEN 'Pick another one from the list.'\n                        ELSE 'Press “Write an article” to publish the first one.' END) AS body,\n  CASE WHEN a.id IS NULL THEN '' ELSE a.date || ' · ' || coalesce(nullif(w.name, ''), nullif(a.authorName, ''), 'the newsroom')\n    || CASE WHEN a.updatedBy IS NULL THEN ''\n            ELSE ' · changed by ' || coalesce(nullif(e.name, ''), 'the newsroom') || ' on ' || date(a.updatedAt) END\n  END AS byline,\n  -- Only once the mount has an address; until then there is nothing to open.\n  CASE WHEN coalesce(a.image, '') <> '' AND $imageBase LIKE 'http%'\n       THEN rtrim($imageBase, '/') || '/' || a.image ELSE '' END AS imageUrl,\n  CASE WHEN coalesce(a.image, '') <> '' THEN 'Open the picture (' || a.image || ')' ELSE '' END AS imageLabel,\n  CASE WHEN EXISTS (SELECT 1 FROM draft d WHERE d.writer = coalesce($caller_email, CASE WHEN $actor_kind = 'local' THEN 'local' END) AND d.article <> a.id)\n       THEN 'You have an unfinished article. Drop it and edit this one?' ELSE '' END AS editPrompt,\n  'Delete “' || coalesce(a.title, '') || '” for everybody?' AS deletePrompt\nFROM asked\nCROSS JOIN shown\nLEFT JOIN article a ON a.id = shown.id AND a.status = 'published' AND a.deletedAt IS NULL\nLEFT JOIN writer w ON w.email = a.authorEmail\nLEFT JOIN writer e ON e.email = a.updatedBy"
+        }
+      },
+      {
+        "uuid": "more",
+        "serviceId": "sql",
+        "serviceName": "Is there more",
+        "state": {
+          "mode": "query",
+          "emit": "input",
+          "database": "news-site",
+          "statement": "-- One row while the list leaves something out, and none once it does not.\nSELECT min(max(coalesce(CAST($limit AS INTEGER), 10), 1), 500) + 10 AS next\n WHERE (SELECT count(*) FROM article a WHERE a.status = 'published' AND a.deletedAt IS NULL) > min(max(coalesce(CAST($limit AS INTEGER), 10), 1), 500)"
+        }
+      },
+      {
+        "uuid": "front",
+        "serviceId": "sql",
+        "serviceName": "The front page",
+        "state": {
+          "mode": "query",
+          "emit": "result",
+          "database": "news-site",
+          "statement": "WITH newest AS (\n  SELECT a.id AS id FROM article a WHERE a.status = 'published' AND a.deletedAt IS NULL\n   ORDER BY a.date DESC, a.createdAt DESC, a.rowid DESC LIMIT 1\n)\nSELECT\n  a.id AS id,\n  a.title AS title,\n  a.date || ' · ' || coalesce(nullif(w.name, ''), nullif(a.authorName, ''), 'the newsroom') AS byline,\n  CASE WHEN length(a.body) > 160 THEN substr(replace(a.body, char(10), ' '), 1, 160) || '…'\n       ELSE replace(a.body, char(10), ' ') END AS excerpt,\n  CASE WHEN a.id = coalesce(nullif($articleId, ''), newest.id) THEN 1 ELSE 0 END AS current\nFROM article a\nCROSS JOIN newest\nLEFT JOIN writer w ON w.email = a.authorEmail\nWHERE a.status = 'published' AND a.deletedAt IS NULL\nORDER BY a.date DESC, a.createdAt DESC, a.rowid DESC\nLIMIT min(max(coalesce(CAST($limit AS INTEGER), 10), 1), 500)"
+        }
+      },
+      {
+        "uuid": "images",
+        "serviceId": "http-server-subservices",
+        "serviceName": "The pictures",
+        "state": {
+          "bypass": false,
+          "mountName": "images",
+          "forwardHeaders": [],
+          "onRequest": [
+            {
+              "instanceId": "one-picture",
+              "serviceId": "map",
+              "serviceName": "One picture, read only",
+              "state": {
+                "mode": "replace",
+                "template": {
+                  "op": "read",
+                  "path=": "params.meta.path"
+                }
+              }
+            },
+            {
+              "instanceId": "pictures",
+              "serviceId": "storage",
+              "serviceName": "Picture storage",
+              "state": {
+                "readOnly": true,
+                "pipeline": [
+                  {
+                    "instanceId": "files",
+                    "serviceId": "filesystem",
+                    "serviceName": "Files",
+                    "state": {
+                      "volume": "news-site"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "facade": {
+    "layout": "columns",
+    "state": {
+      "articleId": "",
+      "limit": 10
+    },
+    "init": [
+      {
+        "type": "process",
+        "serviceUuid": "newsroom",
+        "payload": {
+          "intent": "none",
+          "limit": {
+            "$state": "limit"
+          },
+          "articleId": {
+            "$state": "articleId"
+          }
+        }
+      }
+    ],
+    "panels": [
+      {
+        "id": "news",
+        "title": "News",
+        "width": "40%",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "direction": "row",
+              "gap": 8,
+              "align": "center",
+              "items": [
+                {
+                  "type": "button",
+                  "label": "Write an article",
+                  "actions": [
+                    {
+                      "type": "set-state",
+                      "key": "articleId",
+                      "value": ""
+                    },
+                    {
+                      "type": "process",
+                      "serviceUuid": "newsroom",
+                      "payload": {
+                        "intent": "start",
+                        "limit": {
+                          "$state": "limit"
+                        },
+                        "articleId": ""
+                      }
+                    },
+                    {
+                      "type": "show-panel",
+                      "panel": "write"
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "label": "Refresh",
+                  "actions": [
+                    {
+                      "type": "process",
+                      "serviceUuid": "newsroom",
+                      "payload": {
+                        "intent": "none",
+                        "limit": {
+                          "$state": "limit"
+                        },
+                        "articleId": {
+                          "$state": "articleId"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "repeat",
+              "source": {
+                "serviceUuid": "front",
+                "path": "rows"
+              },
+              "gap": 0,
+              "stripe": {
+                "odd": "rgba(127,127,127,0.07)",
+                "padding": 8,
+                "radius": 6
+              },
+              "template": {
+                "direction": "column",
+                "gap": 4,
+                "items": [
+                  {
+                    "type": "button",
+                    "label": "{{item.title}}",
+                    "selected": "{{item.current}}",
+                    "actions": [
+                      {
+                        "type": "set-state",
+                        "key": "articleId",
+                        "value": "{{item.id}}"
+                      },
+                      {
+                        "type": "process",
+                        "serviceUuid": "newsroom",
+                        "payload": {
+                          "intent": "none",
+                          "limit": {
+                            "$state": "limit"
+                          },
+                          "articleId": "{{item.id}}"
+                        }
+                      },
+                      {
+                        "type": "show-panel",
+                        "panel": "article"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.byline}}",
+                    "tone": "muted",
+                    "fontSize": 11
+                  },
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.excerpt}}",
+                    "fontSize": 12
+                  }
+                ]
+              }
+            },
+            {
+              "type": "repeat",
+              "source": {
+                "serviceUuid": "more",
+                "path": "rows"
+              },
+              "template": {
+                "direction": "row",
+                "gap": 8,
+                "align": "center",
+                "items": [
+                  {
+                    "type": "button",
+                    "label": "More",
+                    "actions": [
+                      {
+                        "type": "set-state",
+                        "key": "limit",
+                        "value": "{{item.next}}"
+                      },
+                      {
+                        "type": "process",
+                        "serviceUuid": "newsroom",
+                        "payload": {
+                          "intent": "none",
+                          "limit": "{{item.next}}",
+                          "articleId": {
+                            "$state": "articleId"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "article",
+        "title": "Article",
+        "width": "60%",
+        "detailOf": "news",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "type": "repeat",
+              "source": {
+                "serviceUuid": "open-article",
+                "path": "rows"
+              },
+              "template": {
+                "direction": "column",
+                "gap": 12,
+                "items": [
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.title}}",
+                    "fontSize": 22
+                  },
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.byline}}",
+                    "tone": "muted",
+                    "fontSize": 12
+                  },
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.imageLabel}}",
+                    "href": "{{item.imageUrl}}"
+                  },
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.body}}",
+                    "fontSize": 14,
+                    "lineHeight": 1.6
+                  },
+                  {
+                    "direction": "row",
+                    "gap": 8,
+                    "align": "center",
+                    "items": [
+                      {
+                        "type": "button",
+                        "label": "Edit",
+                        "disabled": "{{item.missing}}",
+                        "actions": [
+                          {
+                            "type": "confirm",
+                            "question": "{{item.editPrompt}}",
+                            "agree": "Drop it and edit this one",
+                            "decline": "Keep it"
+                          },
+                          {
+                            "type": "set-state",
+                            "key": "articleId",
+                            "value": "{{item.id}}"
+                          },
+                          {
+                            "type": "process",
+                            "serviceUuid": "newsroom",
+                            "payload": {
+                              "intent": "edit",
+                              "limit": {
+                                "$state": "limit"
+                              },
+                              "id": "{{item.id}}",
+                              "articleId": "{{item.id}}"
+                            }
+                          },
+                          {
+                            "type": "show-panel",
+                            "panel": "write"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "button",
+                        "label": "Delete",
+                        "disabled": "{{item.missing}}",
+                        "confirm": "{{item.deletePrompt}}",
+                        "actions": [
+                          {
+                            "type": "set-state",
+                            "key": "articleId",
+                            "value": ""
+                          },
+                          {
+                            "type": "process",
+                            "serviceUuid": "newsroom",
+                            "payload": {
+                              "intent": "delete",
+                              "limit": {
+                                "$state": "limit"
+                              },
+                              "id": "{{item.id}}",
+                              "articleId": ""
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "write",
+        "title": "Write",
+        "layout": {
+          "direction": "column",
+          "gap": 12,
+          "paddingX": 16,
+          "paddingY": 12,
+          "items": [
+            {
+              "type": "text",
+              "label": "Writing as",
+              "value": {
+                "$user": "name"
+              },
+              "placeholder": "the newsroom"
+            },
+            {
+              "type": "repeat",
+              "source": {
+                "serviceUuid": "desk",
+                "path": "rows"
+              },
+              "template": {
+                "direction": "row",
+                "gap": 8,
+                "align": "center",
+                "items": [
+                  {
+                    "type": "button",
+                    "label": "New article",
+                    "disabled": "{{item.busy}}",
+                    "actions": [
+                      {
+                        "type": "set-state",
+                        "key": "articleId",
+                        "value": ""
+                      },
+                      {
+                        "type": "process",
+                        "serviceUuid": "newsroom",
+                        "payload": {
+                          "intent": "start",
+                          "limit": {
+                            "$state": "limit"
+                          },
+                          "articleId": ""
+                        }
+                      },
+                      {
+                        "type": "show-panel",
+                        "panel": "write"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.hint}}",
+                    "tone": "muted",
+                    "fontSize": 12,
+                    "grow": true
+                  }
+                ]
+              }
+            },
+            {
+              "type": "repeat",
+              "source": {
+                "serviceUuid": "the-draft",
+                "path": "rows"
+              },
+              "template": {
+                "direction": "column",
+                "gap": 12,
+                "items": [
+                  {
+                    "type": "text",
+                    "placeholder": "{{item.heading}}",
+                    "fontSize": 16
+                  },
+                  {
+                    "direction": "row",
+                    "gap": 8,
+                    "align": "center",
+                    "items": [
+                      {
+                        "type": "text",
+                        "placeholder": "Title",
+                        "tone": "muted",
+                        "fontSize": 12
+                      },
+                      {
+                        "type": "text",
+                        "placeholder": "{{item.titleLine}}",
+                        "grow": true
+                      },
+                      {
+                        "type": "button",
+                        "label": "Change",
+                        "actions": [
+                          {
+                            "type": "prompt",
+                            "question": "Title",
+                            "defaultValue": "{{item.title}}"
+                          },
+                          {
+                            "type": "process",
+                            "serviceUuid": "newsroom",
+                            "payload": {
+                              "intent": "set-title",
+                              "limit": {
+                                "$state": "limit"
+                              },
+                              "articleId": {
+                                "$state": "articleId"
+                              },
+                              "value": "$$input"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "direction": "row",
+                    "gap": 8,
+                    "align": "center",
+                    "items": [
+                      {
+                        "type": "text",
+                        "placeholder": "Date",
+                        "tone": "muted",
+                        "fontSize": 12
+                      },
+                      {
+                        "type": "text",
+                        "placeholder": "{{item.date}}",
+                        "grow": true
+                      },
+                      {
+                        "type": "button",
+                        "label": "Change",
+                        "actions": [
+                          {
+                            "type": "prompt",
+                            "question": "Date, as year-month-day",
+                            "defaultValue": "{{item.date}}"
+                          },
+                          {
+                            "type": "process",
+                            "serviceUuid": "newsroom",
+                            "payload": {
+                              "intent": "set-date",
+                              "limit": {
+                                "$state": "limit"
+                              },
+                              "articleId": {
+                                "$state": "articleId"
+                              },
+                              "value": "$$input"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "direction": "row",
+                    "gap": 8,
+                    "align": "center",
+                    "items": [
+                      {
+                        "type": "text",
+                        "placeholder": "Picture",
+                        "tone": "muted",
+                        "fontSize": 12
+                      },
+                      {
+                        "type": "text",
+                        "placeholder": "{{item.imageLine}}",
+                        "grow": true
+                      },
+                      {
+                        "type": "button",
+                        "label": "Change",
+                        "actions": [
+                          {
+                            "type": "prompt",
+                            "question": "Name of a file in the picture folder, such as sports-day.jpg. Leave it empty for no picture.",
+                            "defaultValue": "{{item.image}}"
+                          },
+                          {
+                            "type": "process",
+                            "serviceUuid": "newsroom",
+                            "payload": {
+                              "intent": "set-image",
+                              "limit": {
+                                "$state": "limit"
+                              },
+                              "articleId": {
+                                "$state": "articleId"
+                              },
+                              "value": "$$input"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "editor",
+                    "label": "Text",
+                    "language": "markdown",
+                    "height": 360,
+                    "lineNumbers": false,
+                    "value": "{{item.body}}",
+                    "placeholder": "Write the article…",
+                    "submitLabel": "Publish",
+                    "actions": [
+                      {
+                        "type": "confirm",
+                        "question": "{{item.publishPrompt}}",
+                        "agree": "Publish",
+                        "decline": "Keep writing"
+                      },
+                      {
+                        "type": "process",
+                        "serviceUuid": "newsroom",
+                        "payload": {
+                          "intent": "publish",
+                          "limit": {
+                            "$state": "limit"
+                          },
+                          "articleId": "{{item.article}}",
+                          "body": "$$input"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "direction": "row",
+                    "gap": 8,
+                    "align": "center",
+                    "items": [
+                      {
+                        "type": "button",
+                        "label": "Drop this draft",
+                        "confirm": "Drop this draft? What you wrote here is gone; a published article stays as it is.",
+                        "actions": [
+                          {
+                            "type": "process",
+                            "serviceUuid": "newsroom",
+                            "payload": {
+                              "intent": "discard",
+                              "limit": {
+                                "$state": "limit"
+                              },
+                              "articleId": {
+                                "$state": "articleId"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "tabs": [
+      {
+        "id": "read",
+        "title": "Read",
+        "panels": [
+          "news",
+          "article"
+        ]
+      },
+      {
+        "id": "writing",
+        "title": "Write",
+        "panels": [
+          "write"
+        ]
+      }
+    ],
+    "defaultTab": "read",
+    "notices": [
+      {
+        "source": {
+          "serviceUuid": "newsroom",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "who-is-here",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "start-article",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "edit-article",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "change-draft",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "save-article",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "delete-article",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "clear-desk",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "the-draft",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "desk",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "open-article",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "more",
+          "path": "error"
+        }
+      },
+      {
+        "source": {
+          "serviceUuid": "front",
+          "path": "error"
+        }
+      }
+    ]
+  }
+}
