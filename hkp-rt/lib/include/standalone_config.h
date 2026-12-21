@@ -49,8 +49,12 @@ struct StandaloneConfig
   std::string mountSecret;
   /** Where that secret is kept when the environment gives none. */
   std::string mountSecretFile;
-  /** A runtime config to load at start; the third argument. */
+  /** A runtime config to load at start, or a board to take one runtime of
+   *  (standalone_board.h); the third argument. */
   std::string runtimeConfigFile;
+  /** Which of that board's runtimes to run; the fourth argument. Empty takes
+   *  the one the board plainly means for an hkp-rt. */
+  std::string boardRuntimeId;
   /** Where a board may make this server connect to; open unless it is hosted.
    *  `HKP_EGRESS`, `HKP_EGRESS_ALLOW` (see egress.h). */
   egress::Policy egress;
@@ -93,8 +97,8 @@ inline std::vector<std::string> splitList(const std::string& value)
 }
 
 /**
- * Arguments are `<port> <externalHost> <runtime config>`, each optional, as
- * they always were; the environment says the rest and is overridden by an
+ * Arguments are `<port> <externalHost> <runtime config or board> <runtime id>`,
+ * each optional, as they always were; the environment says the rest and is overridden by an
  * argument where both name the same thing.
  */
 inline StandaloneConfig readStandaloneConfig(
@@ -152,6 +156,10 @@ inline StandaloneConfig readStandaloneConfig(
   if (arguments.size() > 2)
   {
     config.runtimeConfigFile = arguments[2];
+  }
+  if (arguments.size() > 3)
+  {
+    config.boardRuntimeId = arguments[3];
   }
 
   // Unset means the default beside this server's other data; set to the empty

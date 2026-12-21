@@ -146,6 +146,15 @@ Native GUI app (`Readymade/`) that embeds `hkp-rt-lib`. Uses the Saucer framewor
 
 Runtimes are configured via JSON (examples in `boards/runtime-configs/`). A config defines a `runtimeId` and an ordered list of `services[]` with per-service settings and routing.
 
+The standalone server's third argument is either such a config or a whole board, in which case
+it runs that board's one hkp-rt runtime (its `"remote": "embedded"` runtime, else its only REST
+runtime; a fourth argument names one when that is ambiguous) and prints where its endpoints are
+mounted. Nothing else of the board runs, and blocks are refused (`lib/include/standalone_board.h`):
+
+```bash
+./build/hkp-rt/exe/hkp-rt 5556 127.0.0.1 boards/remote-instrument-demo-board.json [runtimeId]
+```
+
 ## No Dedicated Test Suite
 
 Testing is done by running the HTTP/WebSocket API against a live runtime, using example configs from `boards/runtime-configs/`.

@@ -13,6 +13,7 @@
 #include "files.h"
 #include "main_thread.h"
 #include "server.h"
+#include "standalone_board.h"
 #include "standalone_config.h"
 
 namespace
@@ -35,7 +36,8 @@ int main(int argc, char **argv)
   }
   if (arguments.empty())
   {
-    std::cerr << "Usage: " << argv[0] << " <port> <externalHost> <config>" << std::endl;
+    std::cerr << "Usage: " << argv[0] << " <port> <externalHost> <runtime config or board> [runtime id]"
+              << std::endl;
   }
 
   const auto config = hkp::readStandaloneConfig(arguments);
@@ -98,14 +100,56 @@ int main(int argc, char **argv)
   if (!config.runtimeConfigFile.empty())
   {
     std::ifstream ifs(config.runtimeConfigFile);
-    if (ifs.is_open())
+    if (!ifs.is_open())
     {
-      json jf = json::parse(ifs);
-      app->createRuntime(jf);
+      std::cerr << "[hkp-rt] could not open " << config.runtimeConfigFile << std::endl;
+      return 1;
     }
-    else
+    json document = json::parse(ifs, nullptr, false);
+    if (document.is_discarded())
     {
-      std::cerr << "Could not open file: " << config.runtimeConfigFile << std::endl;
+      std::cerr << "[hkp-rt] " << config.runtimeConfigFile << " is not JSON" << std::endl;
+      return 1;
+    }
+    // A whole board runs only its part for this server (standalone_board.h).
+    if (hkp::isBoardDocument(document))
+    {
+      auto taken = hkp::runtimeFromBoard(document, config.boardRuntimeId);
+      if (!taken.error.empty())
+      {
+        std::cerr << "[hkp-rt] " << config.runtimeConfigFile << ": " << taken.error << std::endl;
+        return 1;
+      }
+      document = std::move(taken.config);
+      std::cout << "[hkp-rt] running runtime \"" << document["id"].get<std::string>()
+                << "\" of board " << config.runtimeConfigFile << std::endl;
+    }
+    hkp::RuntimeConfiguration created;
+    try
+    {
+      created = app->createRuntime(document);
+    }
+    catch (const std::exception& e)
+    {
+      std::cerr << "[hkp-rt] could not create the runtime in " << config.runtimeConfigFile
+                << ": " << e.what() << std::endl;
+      return 1;
+    }
+    // What its endpoints are reached at: with no coordinator to resolve them,
+    // whoever calls them has to be told.
+    const auto services = app->getServices(created.runtimeId);
+    if (services.is_array())
+    {
+      for (const auto& service : services)
+      {
+        const auto state = service.value("state", json::object());
+        const auto mount = state.find("__hkpMount");
+        if (mount != state.end() && mount->is_string() && !mount->get<std::string>().empty())
+        {
+          std::cout << "[hkp-rt] " << service.value("instanceId", std::string()) << " is mounted at "
+                    << mount->get<std::string>() << std::endl;
+        }
+      }
     }
   }
 

@@ -98,6 +98,7 @@ catch_discover_tests(hkp-rt-service-tests)
 add_executable(hkp-rt-auth-tests
   auth.test.cpp
   standalone_config.test.cpp
+  standalone_board.test.cpp
   origins.test.cpp
   server_origins.test.cpp
   egress.test.cpp
