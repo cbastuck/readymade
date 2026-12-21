@@ -49,3 +49,27 @@ export function rootMasterOf(panels: FacadePanel[], id: string): string {
   }
   return panels.find((panel) => panel.id === chain[0])?.detailOf ?? id;
 }
+
+/**
+ * The pages a panel is reached through where the screen is wide enough to
+ * show details beside their masters, outermost first: the members of its
+ * detail chain that open as a page (`opens: "page"`). Empty for a panel shown
+ * on the facade itself, beside whatever it is the detail of.
+ */
+export function pageChain(panels: FacadePanel[], id: string): string[] {
+  const byId = new Map(panels.map((panel) => [panel.id, panel]));
+  return detailChain(panels, id).filter(
+    (member) => byId.get(member)?.opens === "page",
+  );
+}
+
+/**
+ * The page a panel is shown on where details sit beside their masters: the
+ * innermost page in its chain, which is the panel itself for a page, and the
+ * page its master is on for a detail beside it. Null for a panel on the facade
+ * itself.
+ */
+export function pageOf(panels: FacadePanel[], id: string): string | null {
+  const chain = pageChain(panels, id);
+  return chain[chain.length - 1] ?? null;
+}

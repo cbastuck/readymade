@@ -327,6 +327,7 @@ or a widget leaf with a `"type"` field. Widgets reference services by `serviceUu
 | ------------------ | -------------------------------------------------------------------------- |
 | `button`           | Sends a configure or `process` action to a service, or a board action      |
 | `text-input`       | Text field; `$$input` in the configure payload becomes the typed value     |
+| `form`             | Fields sent together once (`$$input` is the object); kept until it is saved |
 | `knob`             | Rotary control; `{{value}}` in configure payload becomes the numeric value |
 | `level-meter`      | Vertical bar driven by a service notification                              |
 | `canvas`           | Embeds a Canvas service's drawing surface                                  |
@@ -338,7 +339,9 @@ or a widget leaf with a `"type"` field. Widgets reference services by `serviceUu
 | `qr-code`          | Displays a QR code from a service notification                             |
 | `message-list`     | Scrolling message thread with optional inline composer                     |
 | `status-indicator` | Coloured dot driven by a service notification                              |
-| `text`             | Whatever a service is saying, as text — a reason, a summary, a count       |
+| `text`             | What a service is saying, as text; a link out (`href`) or in (`actions`)   |
+| `markdown`         | A Markdown document, formatted; HTML in it is text, links http(s) only     |
+| `image`            | A picture from an address, with an optional title over it and actions      |
 | `data-table`       | Rows from a service; an array replaces the table, an object appends a row  |
 | `line-chart`       | One or more live or query-backed time series                               |
 | `file-pick`        | File chooser that sends the file to a service                              |
@@ -372,7 +375,20 @@ A panel may be another's **detail** — `"detailOf": "<panel id>"`, a story's di
 beside the list of stories. Side by side where they fit; on a phone the detail opens in
 place of its master, from a `{ "type": "show-panel", "panel": "<id>" }` action, with a
 back bar and the system back gesture to return (`facade/details.ts`,
-`views/playground/mobile/MobileFacadeView.tsx`).
+`facade/detailStack.tsx`). A detail with `"opens": "page"` opens that way on a wide
+screen as well — in place of the whole facade, the browser's back button closing it — an
+article to read rather than a column beside its list.
+
+A facade may have a look of its own, `"theme": { "accent": "teal", "font": "serif",
+"maxWidth": 880 }`: an accent by name (blue, teal, green, amber, red, rose, violet; each a
+light and a dark colour), `sans`, `serif` or `mono` (the default), and the widest its column
+gets, centred. Names, not CSS: anything else is ignored (`facade/theme.ts`).
+
+A facade may say which of its state keys a **link** sets, `"linkable": ["articleId"]`: a
+shared board's address may then name a panel and those keys
+(`…&panel=article&articleId=<id>`), set before `init` runs, and the address follows the
+facade from then on, so what is open is what gets copied. Only where the address is the
+board's link — a shared board's page, never the playground (`facade/link.ts`).
 
 A widget, container, panel, tab or notice marked **`"visibleTo": "owner"`** is kept for the
 board's owner: a deployed board's coordinator leaves it out of the facade a member is sent,

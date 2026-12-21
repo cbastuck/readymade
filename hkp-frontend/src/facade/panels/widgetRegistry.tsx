@@ -6,6 +6,7 @@ import { ButtonRenderer } from "./renderers/ButtonRenderer";
 import { TextInputRenderer } from "./renderers/TextInputRenderer";
 import { JsonInputRenderer } from "./renderers/JsonInputRenderer";
 import { EditorRenderer } from "./renderers/EditorRenderer";
+import { FormRenderer } from "./renderers/FormRenderer";
 import { QrCodeRenderer } from "./renderers/QrCodeRenderer";
 import { FilePickRenderer } from "./renderers/FilePickRenderer";
 import { MessageListRenderer } from "./renderers/MessageListRenderer";
@@ -18,6 +19,8 @@ import { BipolarMeterRenderer } from "./renderers/BipolarMeterRenderer";
 import { LineChartRenderer } from "./renderers/LineChartRenderer";
 import { StatusIndicatorRenderer } from "./renderers/StatusIndicatorRenderer";
 import { TextRenderer } from "./renderers/TextRenderer";
+import { MarkdownRenderer } from "./renderers/MarkdownRenderer";
+import { ImageRenderer } from "./renderers/ImageRenderer";
 import { CalendarRenderer } from "./renderers/CalendarRenderer";
 import { AudioPlayerRenderer } from "./renderers/AudioPlayerRenderer";
 import { SwimlaneRenderer } from "./renderers/SwimlaneRenderer";
@@ -43,6 +46,7 @@ export const widgetRegistry: Record<
   "text-input": TextInputRenderer,
   "json-input": JsonInputRenderer,
   editor: EditorRenderer,
+  form: FormRenderer,
   "qr-code": QrCodeRenderer,
   "file-pick": FilePickRenderer,
   "message-list": MessageListRenderer,
@@ -55,6 +59,8 @@ export const widgetRegistry: Record<
   "line-chart": LineChartRenderer,
   "status-indicator": StatusIndicatorRenderer,
   text: TextRenderer,
+  markdown: MarkdownRenderer,
+  image: ImageRenderer,
   calendar: CalendarRenderer,
   "audio-player": AudioPlayerRenderer,
   swimlane: SwimlaneRenderer,

@@ -42,6 +42,15 @@
           "items": {
             "$ref": "#/definitions/FacadeNotice"
           }
+        },
+        "theme": {
+          "$ref": "#/definitions/FacadeTheme"
+        },
+        "linkable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -75,6 +84,13 @@
         },
         "detailOf": {
           "type": "string"
+        },
+        "opens": {
+          "type": "string",
+          "enum": [
+            "beside",
+            "page"
+          ]
         }
       },
       "required": [
@@ -445,6 +461,70 @@
             },
             "type": {
               "type": "string",
+              "const": "form"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FormField"
+              }
+            },
+            "source": {
+              "$ref": "#/definitions/FacadeWidgetSource"
+            },
+            "key": {
+              "type": "string"
+            },
+            "submitLabel": {
+              "type": "string"
+            },
+            "resetLabel": {
+              "type": "string"
+            },
+            "confirm": {
+              "type": "string"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WidgetAction"
+              }
+            },
+            "saved": {
+              "$ref": "#/definitions/FacadeWidgetSource"
+            },
+            "refused": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FacadeWidgetSource"
+              }
+            },
+            "afterSave": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WidgetAction"
+              }
+            }
+          },
+          "required": [
+            "actions",
+            "fields",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visibleTo": {
+              "type": "string",
+              "const": "owner"
+            },
+            "grow": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
               "const": "status-indicator"
             },
             "source": {
@@ -530,6 +610,123 @@
             },
             "href": {
               "type": "string"
+            },
+            "action": {
+              "$ref": "#/definitions/FacadeWidgetAction"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WidgetAction"
+              }
+            },
+            "bold": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visibleTo": {
+              "type": "string",
+              "const": "owner"
+            },
+            "grow": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "markdown"
+            },
+            "source": {
+              "$ref": "#/definitions/FacadeWidgetSource"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/FacadeStateRef"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "placeholder": {
+              "type": "string"
+            },
+            "fontSize": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visibleTo": {
+              "type": "string",
+              "const": "owner"
+            },
+            "grow": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "image"
+            },
+            "src": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/definitions/FacadeWidgetSource"
+            },
+            "alt": {
+              "type": "string"
+            },
+            "aspect": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "fit": {
+              "type": "string",
+              "enum": [
+                "cover",
+                "contain"
+              ]
+            },
+            "height": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "radius": {
+              "type": "number"
+            },
+            "title": {
+              "type": "string"
+            },
+            "subtitle": {
+              "type": "string"
+            },
+            "action": {
+              "$ref": "#/definitions/FacadeWidgetAction"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WidgetAction"
+              }
             }
           },
           "required": [
@@ -1189,6 +1386,16 @@
             },
             "frame": {
               "$ref": "#/definitions/RepeatFrame"
+            },
+            "display": {
+              "type": "string",
+              "enum": [
+                "list",
+                "carousel"
+              ]
+            },
+            "loop": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1659,6 +1866,46 @@
       ],
       "additionalProperties": false
     },
+    "FormField": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "input": {
+          "type": "string",
+          "enum": [
+            "text",
+            "multiline",
+            "markdown",
+            "date",
+            "image"
+          ]
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "placeholder": {
+          "type": "string"
+        },
+        "default": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
     "FacadeUserRef": {
       "type": "object",
       "properties": {
@@ -1854,6 +2101,38 @@
       },
       "required": [
         "source"
+      ]
+    },
+    "FacadeTheme": {
+      "type": "object",
+      "properties": {
+        "accent": {
+          "$ref": "#/definitions/FacadeAccent"
+        },
+        "font": {
+          "type": "string",
+          "enum": [
+            "sans",
+            "serif",
+            "mono"
+          ]
+        },
+        "maxWidth": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FacadeAccent": {
+      "type": "string",
+      "enum": [
+        "blue",
+        "teal",
+        "green",
+        "amber",
+        "red",
+        "rose",
+        "violet"
       ]
     }
   }

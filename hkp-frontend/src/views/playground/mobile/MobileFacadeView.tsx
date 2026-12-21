@@ -17,7 +17,16 @@ import {
 } from "../../../facade/details";
 import { FacadeDescriptor, FacadePanel } from "../../../facade/types";
 import { SwimlaneDragProvider } from "../../../facade/SwimlaneDragContext";
-import { usePressFeedback } from "../../../facade/pressFeedback";
+import { DetailBar, useDetailStack } from "../../../facade/detailStack";
+import {
+  facadeColumnStyle,
+  facadeRootProps,
+} from "../../../facade/theme";
+import {
+  FacadeLinkOptions,
+  initialFacadeState,
+  useFacadeLink,
+} from "../../../facade/link";
 
 /**
  * Touch-friendly facade renderer for the mobile board view. Mirrors the core of
@@ -38,18 +47,24 @@ export default function MobileFacadeView({
   facade,
   boardContext,
   boardName,
+  link,
 }: {
   facade: FacadeDescriptor;
   boardContext: BoardContextState;
   boardName: string;
+  /**
+   * Set where the window's address is a link to this board: the facade opens
+   * on the panel and state it names, and keeps it up to date.
+   */
+  link?: FacadeLinkOptions;
 }) {
   const [facadeState, setFacadeStateRaw] = useState<Record<string, unknown>>(
-    () => facade.state ?? {},
+    () => initialFacadeState(facade, link),
   );
 
   useEffect(() => {
-    setFacadeStateRaw(facade.state ?? {});
-  }, [boardName]);
+    setFacadeStateRaw(initialFacadeState(facade, link));
+  }, [boardName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setFacadeStateEntry = useCallback((key: string, value: unknown) => {
     setFacadeStateRaw((prev) => ({ ...prev, [key]: value }));
@@ -99,8 +114,13 @@ export default function MobileFacadeView({
     detailScroller.current?.scrollTo?.({ top: 0 });
   }, [topId, details.openings]);
 
+  const root = facadeRootProps(facade.theme);
+  // On a tablet the column is narrower than the screen; the scrollers stay
+  // the screen's width, so a reader can scroll from anywhere on it.
+  const column = facadeColumnStyle(facade.theme);
+
   const navigation = {
-    showPanel: (id: string) => {
+    showPanel: (id: string, { arriving = false } = {}) => {
       // Back from a detail lands on its master, so the master's tab is the one
       // to be on — and for a panel that is no detail, its own.
       const root = rootMasterOf(facade.panels, id);
@@ -108,9 +128,18 @@ export default function MobileFacadeView({
       if (face) {
         setChosenTab(face.tab.id);
       }
-      details.open(detailChain(facade.panels, id));
+      details.open(detailChain(facade.panels, id), { arriving });
     },
   };
+
+  useFacadeLink({
+    facade,
+    boardName,
+    link,
+    state: facadeState,
+    openPanel: topId,
+    showPanel: (id) => navigation.showPanel(id, { arriving: true }),
+  });
 
   return (
     <FacadeStateContext.Provider
@@ -122,13 +151,14 @@ export default function MobileFacadeView({
         {/* Draws nothing: what these have to say arrives as a toast. */}
         <FacadeNotices notices={facade.notices} boardContext={boardContext} />
         <div
+          data-facade-accent={root["data-facade-accent"]}
           style={{
             flex: 1,
             minHeight: 0,
             display: "flex",
             flexDirection: "column",
             background: "hsl(var(--background))",
-            fontFamily: "'Recursive', monospace",
+            ...root.style,
           }}
         >
           {/* Outside the scroller: the tabs are how a reader gets back, and a
@@ -158,20 +188,24 @@ export default function MobileFacadeView({
                 visibility: shownDetail ? "hidden" : undefined,
               }}
             >
-              {stacked(shared).length > 0 && (
-                <PanelStack
-                  panels={stacked(shared)}
-                  boardContext={boardContext}
-                />
-              )}
-              {faces.map((face) => (
-                <PanelStack
-                  key={face.tab.id}
-                  panels={stacked(face.panels)}
-                  boardContext={boardContext}
-                  hidden={face.tab.id !== shownFace?.tab.id}
-                />
-              ))}
+              <div
+                style={{ display: "flex", flexDirection: "column", ...column }}
+              >
+                {stacked(shared).length > 0 && (
+                  <PanelStack
+                    panels={stacked(shared)}
+                    boardContext={boardContext}
+                  />
+                )}
+                {faces.map((face) => (
+                  <PanelStack
+                    key={face.tab.id}
+                    panels={stacked(face.panels)}
+                    boardContext={boardContext}
+                    hidden={face.tab.id !== shownFace?.tab.id}
+                  />
+                ))}
+              </div>
             </div>
             {/* Every detail stays mounted, like a hidden tab: what it reads
                 is still being read while nobody is looking at it. */}
@@ -208,6 +242,7 @@ export default function MobileFacadeView({
                       style={{
                         display: panel.id === shownDetail?.id ? "flex" : "none",
                         flexDirection: "column",
+                        ...column,
                       }}
                     >
                       <PanelRenderer
@@ -226,199 +261,6 @@ export default function MobileFacadeView({
         </FacadePanelNavigationContext.Provider>
       </SwimlaneDragProvider>
     </FacadeStateContext.Provider>
-  );
-}
-
-/** What this view keeps in a history entry it pushed for an open detail. */
-export const HISTORY_KEY = "hkpFacadeDetail";
-
-type DetailEntry = {
-  board: string;
-  // The details open at this entry, outermost first.
-  opened: string[];
-  // How many of the entries up to and including this one were pushed for
-  // details, which is how far back closing all of them has to go.
-  depth: number;
-};
-
-function entryIn(state: unknown, board: string): DetailEntry | null {
-  const entry =
-    state && typeof state === "object"
-      ? (state as Record<string, unknown>)[HISTORY_KEY]
-      : undefined;
-  if (
-    !entry ||
-    typeof entry !== "object" ||
-    (entry as DetailEntry).board !== board ||
-    !Array.isArray((entry as DetailEntry).opened)
-  ) {
-    return null;
-  }
-  return entry as DetailEntry;
-}
-
-const sameIds = (a: string[], b: string[]) =>
-  a.length === b.length && a.every((id, i) => id === b[i]);
-
-/**
- * The details open over their masters, kept in step with the window's history.
- *
- * Opening a detail is a step a reader expects to take back with the phone's own
- * back gesture, and without an entry of its own that gesture leaves the board
- * altogether. So each opened detail pushes one — on the same address, carrying
- * whatever the router keeps there — and the stack is read back from the entry a
- * pop lands on, which is what keeps the two agreeing however far a reader goes
- * back at once.
- */
-function useDetailStack(boardName: string) {
-  const [opened, setOpenedRaw] = useState<string[]>([]);
-  // Bumped when the open detail is opened again, which is a new thing to read
-  // even though nothing in the stack changed.
-  const [openings, setOpenings] = useState(0);
-  const openedRef = useRef(opened);
-  const setOpened = (next: string[]) => {
-    openedRef.current = next;
-    setOpenedRaw(next);
-  };
-
-  useEffect(() => {
-    // An entry left from before a reload names a detail nothing has filled
-    // since; it is dropped rather than opened empty.
-    const state = window.history.state;
-    if (entryIn(state, boardName)) {
-      const rest = { ...(state as Record<string, unknown>) };
-      delete rest[HISTORY_KEY];
-      window.history.replaceState(rest, "");
-    }
-    setOpened([]);
-    const onPop = (event: PopStateEvent) => {
-      setOpened(entryIn(event.state, boardName)?.opened ?? []);
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, [boardName]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const write = (next: string[], how: "push" | "replace") => {
-    const state = (window.history.state ?? {}) as Record<string, unknown>;
-    const depth = entryIn(state, boardName)?.depth ?? 0;
-    const entry: DetailEntry = {
-      board: boardName,
-      opened: next,
-      depth: how === "push" ? depth + 1 : depth,
-    };
-    const value = { ...state, [HISTORY_KEY]: entry };
-    if (how === "push") {
-      window.history.pushState(value, "");
-    } else {
-      window.history.replaceState(value, "");
-    }
-  };
-
-  /** Opens the details named, outermost first; none closes them all. */
-  const open = (chain: string[]) => {
-    const current = openedRef.current;
-    if (sameIds(current, chain)) {
-      setOpenings((n) => n + 1);
-      return;
-    }
-    if (!chain.length) {
-      const depth = entryIn(window.history.state, boardName)?.depth ?? 0;
-      if (depth > 0) {
-        window.history.go(-depth);
-      }
-      setOpened([]);
-      return;
-    }
-    if (current.every((id, i) => chain[i] === id)) {
-      // Deeper along the same chain: one entry for each detail it passes.
-      for (let n = current.length + 1; n <= chain.length; n++) {
-        write(chain.slice(0, n), "push");
-      }
-    } else {
-      // A different chain from inside an open detail: going back still steps
-      // through what was open before, so this one takes the place of the top.
-      write(chain, "replace");
-    }
-    setOpened(chain);
-  };
-
-  const back = () => {
-    const entry = entryIn(window.history.state, boardName);
-    if (entry && entry.depth > 0 && sameIds(entry.opened, openedRef.current)) {
-      // The pop sets what is open, the same way the system's gesture does.
-      window.history.back();
-    } else {
-      setOpened(openedRef.current.slice(0, -1));
-    }
-  };
-
-  return { opened, openings, open, back };
-}
-
-/**
- * The strip across an open detail: the way back to its master, named, and what
- * is being read.
- */
-function DetailBar({
-  title,
-  back,
-  onBack,
-}: {
-  title?: string;
-  back: string;
-  onBack: () => void;
-}) {
-  const press = usePressFeedback("neutral", false);
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        flexShrink: 0,
-        padding: "0 8px",
-        borderBottom: "1px solid hsl(var(--border))",
-        minHeight: 40,
-      }}
-    >
-      <button
-        {...press.handlers}
-        onClick={onBack}
-        aria-label={`Back to ${back}`}
-        style={{
-          appearance: "none",
-          backgroundColor: "transparent",
-          borderStyle: "none",
-          padding: "9px 6px",
-          cursor: "pointer",
-          whiteSpace: "nowrap",
-          fontFamily: "inherit",
-          fontSize: 13,
-          fontWeight: 500,
-          color: "var(--hkp-accent)",
-          ...press.style,
-        }}
-      >
-        ‹ {back}
-      </button>
-      {title && (
-        <span
-          style={{
-            flex: 1,
-            minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            fontSize: 13,
-            fontWeight: 600,
-            color: "hsl(var(--foreground))",
-          }}
-        >
-          {title}
-        </span>
-      )}
-    </div>
   );
 }
 

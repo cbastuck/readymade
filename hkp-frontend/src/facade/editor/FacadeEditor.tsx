@@ -212,6 +212,7 @@ export function FacadeEditor({ facade, onChange, kept = true }: Props) {
           <Detail label="Facade settings" title="Panels">
             <PropertyPanel<FacadeDescriptor>
               node={facade}
+              kind="facade"
               omit={FACADE_PARTS}
               onChange={onChange}
             />
@@ -226,6 +227,7 @@ export function FacadeEditor({ facade, onChange, kept = true }: Props) {
           <Detail label="Panel" title={`panel · ${panel.title ?? panel.id}`}>
             <PropertyPanel<FacadePanel>
               node={panel}
+              kind="panel"
               omit={["layout"]}
               onChange={(updated) => changePanel(selected.index, updated)}
             />

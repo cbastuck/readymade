@@ -163,7 +163,7 @@ export function useWidgetActions(boardContext: BoardContextState): {
     actions?: WidgetAction[];
     confirm?: string;
     value?: unknown;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   prompt: ReactNode;
 } {
   const { state, setState, recordSend } = useFacadeState();

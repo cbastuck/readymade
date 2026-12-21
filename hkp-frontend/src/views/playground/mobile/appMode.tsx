@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 
-import { HISTORY_KEY as DETAIL_HISTORY_KEY } from "./MobileFacadeView";
+import { HISTORY_KEY as DETAIL_HISTORY_KEY } from "../../../facade/detailStack";
 
 /**
  * App mode: a board's facade on the whole screen, with none of the

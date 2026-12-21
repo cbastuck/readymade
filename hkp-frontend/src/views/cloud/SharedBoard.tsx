@@ -23,7 +23,11 @@ import {
 } from "./bridgeRuntimeApi";
 import { CoordinatorSnapshotStore } from "./coordinatorSnapshot";
 import { BridgeRefusal, useCoordinatorBridge } from "./useCoordinatorBridge";
-import { SharedBoardLink, bridgeUrlFor } from "./sharedLink";
+import {
+  SHARED_LINK_PARAMS,
+  SharedBoardLink,
+  bridgeUrlFor,
+} from "./sharedLink";
 
 /**
  * A board somebody shared, as its member sees it.
@@ -42,7 +46,15 @@ type Props = {
   compact?: boolean;
   /** Shown above the facade: where the board is, and the way back. */
   header?: ReactNode;
+  /**
+   * The window's address is this board's link: the facade opens on the panel
+   * and state the address names, and keeps it saying what is open, so it can
+   * be copied. Not where the address is the app's own and nobody sees it.
+   */
+  linked?: boolean;
 };
+
+const LINK = { reserved: SHARED_LINK_PARAMS };
 
 const NO_ENGINES: RuntimeClass[] = [];
 
@@ -95,6 +107,7 @@ function SharedBoardInner({
   shared,
   user,
   compact,
+  linked,
   bridgeAccess,
   onHydrate,
 }: Props & {
@@ -179,6 +192,7 @@ function SharedBoardInner({
           facade={facade}
           boardContext={boardContext}
           boardName={shared.boardName}
+          link={linked ? LINK : undefined}
         />
       ) : (
         <FacadeRenderer
@@ -186,6 +200,7 @@ function SharedBoardInner({
           boardContext={boardContext}
           boardName={shared.boardName}
           runtimeContent={null}
+          link={linked ? LINK : undefined}
         />
       )}
     </FacadeIdentityProvider>

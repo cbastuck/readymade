@@ -59,6 +59,7 @@ import {
   coordinatorNameFor,
   findKnownCoordinator,
   readSharedBoardLink,
+  sharedBoardSearch,
 } from "./sharedLink";
 import {
   Dialog,
@@ -811,11 +812,20 @@ export default function CloudBoards({
 
   // ── Shared boards ───────────────────────────────────────────────────────────
 
+  /**
+   * Opens a shared board by putting its link in the address, which the link
+   * effect below then follows — so the address of a shared board is always
+   * its link, and what a member opens in it can be copied and sent on.
+   */
+  const openSharedByLink = (link: SharedBoardLink) => {
+    navigate({ pathname: location.pathname, search: sharedBoardSearch(link) });
+  };
+
   const onSelectShared = (
     coordinator: CoordinatorDescriptor,
     board: SharedBoardInfo,
   ) => {
-    setOpenShared({
+    openSharedByLink({
       coordinatorUrl: coordinator.url,
       owner: board.owner,
       boardName: board.boardName,
@@ -897,7 +907,7 @@ export default function CloudBoards({
       // Somebody else's board, picked from this person's own list of
       // coordinators: opened as its member, with nothing of ours to select.
       pendingOpenBoard.current = null;
-      setOpenShared({
+      openSharedByLink({
         coordinatorUrl: openBoardSignal.coordinatorUrl,
         owner: openBoardSignal.owner,
         boardName: openBoardSignal.boardName,
@@ -1380,6 +1390,7 @@ export default function CloudBoards({
       <SharedBoard
         shared={openShared}
         user={user}
+        linked
         header={
           <div
             style={{

@@ -6,7 +6,8 @@ Built in the playground, deployed to a coordinator, opened at a
 readymadeit.com link. The first case is a news site for a small school project,
 and the parts it needs are ones many small full-stack apps need.
 
-Raised and decided 2026-12-20; step 1 built the same day.
+Raised and decided 2026-12-20; steps 1–3 built the same day, 4–6 on
+2026-12-21, 7 on 2026-12-21.
 
 ---
 
@@ -214,12 +215,15 @@ Each is usable by itself. Steps 1–5 are the first version worth showing.
       widgets, plain. Deploy it and use it as two people. *This proves the
       backend and the sharing before any widget is built.*
       Built 2026-12-20, see "What step 1 found".
-- [ ] **2. `markdown` and `image` widgets.**
-- [ ] **3. `repeat` as a carousel.**
-- [ ] **4. `form`, with the picture upload.** The largest step.
-- [ ] **5. `opens: "page"` on wide screens.** The board takes its final shape.
-- [ ] **6. Facade `theme`.**
-- [ ] **7. Links to one article.**
+- [x] **2. `markdown` and `image` widgets.** Built 2026-12-20.
+- [x] **3. `repeat` as a carousel.** Built 2026-12-20, see "What steps 2 and 3
+      found".
+- [x] **4. `form`, with the picture upload.** The largest step. Built
+      2026-12-21, see "What step 4 found".
+- [x] **5. `opens: "page"` on wide screens.** The board takes its final shape.
+      Built 2026-12-21, see "What steps 5 and 6 found".
+- [x] **6. Facade `theme`.** Built 2026-12-21.
+- [x] **7. Links to one article.** Built 2026-12-21, see "What step 7 found".
 - [ ] **8. From template to link.** Walk the whole way as a new person: open the
       demo board, deploy, add a member, open the link on a phone. Count the
       clicks, write down where it stops, and fix that. "One click" is the aim
@@ -261,6 +265,162 @@ member was sent no address and no statement.
 - **Open: the journey in `e2e/tests/cloud`.** That suite's server runs without
   sign-in, so it has no member. It needs the identities the film config uses
   (milestone 3 in `TODO-E2E.md`).
+
+### What steps 2 and 3 found
+
+The board now opens on a carousel of the newest three (`headlines`, a query of
+its own before `front`), each its picture with the title and byline over it,
+and shows an article as its picture and its text formatted. The list below the
+carousel is unchanged and still has every article.
+
+- **`react-markdown` 10**, loaded with `import()` by the first `markdown`
+  widget drawn, so a facade without one never fetches it. HTML in a document
+  becomes text by a small remark plugin rather than being dropped, so a writer
+  sees what they typed. Links and pictures inside a document keep their
+  address only if it is http(s); a link with no address keeps its words.
+- **`image` draws http(s) and inline raster pictures only**
+  (`data:image/png|jpeg|webp|gif`), the second for step 4's preview. No
+  `hkp://` yet: nothing needed it. An address that fails to load is no
+  picture. A title with no picture under it stays on a tinted ground, so a
+  carousel where some articles have pictures keeps one shape; with neither a
+  picture nor a title the widget is left out.
+- **The carousel is the repeat's**, `"display": "carousel"` and `"loop"`,
+  drawn by `panels/RepeatCarousel.tsx` over the Embla primitive. The arrows sit
+  over the slide rather than outside it, where a panel has no room. Keys work
+  once the carousel has focus; it is focusable only with more than one item.
+- **Excerpts in the list are still raw Markdown.** `front` cuts the body at
+  160 characters, which can cut a `**` in half. Rendering it as Markdown would
+  not fix that; a plain-text excerpt would mean stripping Markdown in SQL, or
+  a column written when the article is saved (step 4).
+- **The licence index is not regenerated.** `react-markdown` has about 80
+  small packages under it (unified, remark, micromark, hast utilities), some
+  already in the build; all MIT but one ISC. `scripts/collect-licenses.py` has
+  to run where the build trees are complete.
+- **Facade tests need `NODE_OPTIONS=--no-webstorage` on Node 26.** Its own
+  `localStorage` hides jsdom's, and `facadeDebugLog` throws. Not fixed here;
+  it fails the existing facade tests the same way.
+
+### What step 4 found
+
+The Write page is now one `form`: title, date, picture and Markdown text with a
+preview, sent once with Publish. The draft table and the six services around it
+are gone from the board (existing databases keep the table, unused).
+
+- **What tells the form it may let go is a read after everything that can
+  refuse** (`published`), not the statement that writes: that one answers
+  before the picture and the rest have run. The form waits for `saved`, keeps
+  the text on anything in `refused`, and gives the button back after 30 s with
+  neither. Its listeners are always subscribed and decide by the form's phase,
+  since a browser runtime can answer before a listener mounted on sending
+  would exist.
+- **`$$input` needs no flattening.** `sql` binds an object as JSON text, so the
+  statements read `json_extract($article, '$.title')`. Flattening in a Map
+  would have read `params.article.…` on every other request and filled the
+  Map's `warnings` with misses.
+- **The picture is written first, the article after.** A `tracks` branch runs
+  a query that turns a JPEG in the request into a `storage` write (through an
+  `iterator`, so no picture means no write), and its reducer adds
+  `pictureStatus`. A failed write stops Publish with a sentence
+  (`picture_not_stored` and its trigger), so it stores both or neither. The
+  other way round, a failed write would have left an article naming a missing
+  file, and setting `image` in a second UPDATE trips
+  `a_change_names_who_made_it` on a new article.
+- **No name comes from the request.** The head Map makes the picture's file
+  name and a new article's id (`uuid.v4()`), overwriting whatever a request
+  says. Only a JPEG (`/9j/`) is written, which is all the form sends; an image
+  field holding text is the record's own picture, kept, or `""`, removed.
+- **hkp-node read `process` bodies at Express's 100 KB.** A photo scaled to
+  1600 px is several times that, so the playground refused every picture.
+  `process` now has its own limit, 16 MB, read only once the caller is
+  authenticated (`HKP_MAX_PROCESS_REQUEST_BODY_BYTES`). Members go through the
+  bridge, which already took 64 MB.
+- **A member hears `saved` and `refused`**: `facadeAccess.ts` reads them as
+  sources beside `source` and `summary`, or a member's form would only ever
+  time out.
+- **Every request carries `editingId`.** The form's record is read on every
+  run, so a request without it (More, Refresh, opening an article) would read
+  "no record" and empty a form somebody is changing.
+- **Still lost: typing replaced by Edit.** Pressing Edit on another article
+  while a new one is half written replaces it without asking. The draft table
+  asked first. Asking would need the form to say it has unsaved changes, which
+  no widget can read yet. Closing the page loses the text too, as before.
+- **Unused pictures grow by one case**: Publish turned down after the picture
+  was written (a bad date, a deleted article) leaves the file. The form checks
+  the required fields first, so this is rare.
+- **Seen in a browser: only the picture preparation** (`e2e/tests/form-picture.spec.ts`,
+  a 4000×3000 picture comes out a 1600×1200 JPEG). The whole Publish runs for
+  real in hkp-node's `news-site-board.test.ts`, without a browser; the form in
+  jsdom. Nobody has published from the page yet.
+
+### What steps 5 and 6 found
+
+Built before step 4, since neither needs the form. The board's article is now
+a page and the site is set in a serif, in blue, in a column of 880 px.
+
+- **A page replaces the whole facade**, tab bar included, not only its master
+  column: that is what a phone does, and an article beside an empty half of
+  the window is no page. The facade waits underneath, hidden by visibility, so
+  the list is still scrolled where it was left. A detail *of* a page opens with
+  it, beside it, unless it is a page too (`pageOf` in `facade/details.ts`).
+- **The history handling moved** to `facade/detailStack.tsx`; the mobile view
+  and the desktop renderer both use it, and `appMode.tsx` reads its key there.
+- **`show-panel` naming a panel on the facade itself closes an open page.** The
+  board's Delete ends with `show-panel: news` for that, where before the page
+  went on to show the newest article.
+- **An accent is a name, seven of them**, each a light value, a dark value and
+  the colour written on it. The root carries them as custom properties and
+  `[data-facade-accent]` in `index.css` picks one and sets `--hkp-accent` and
+  `--primary`, so every widget follows without knowing there is a theme. The
+  app sets no `.dark` class anywhere today, so the dark values have not been
+  seen.
+- **The font reaches the text field and the button** through
+  `--hkp-facade-font`; knob, data table, code and the `text` widget's `mono`
+  stay monospace. Without a theme nothing changes.
+- **The column is the facade's, not the window's.** Each panel still scrolls by
+  itself, so on a wide screen the wheel does nothing over the margins, and the
+  scrollbar sits at the column's edge. A site would scroll as one page. Open.
+- **Not yet looked at in a browser**: unit tests only, in both hosts.
+
+### What step 7 found
+
+An open article is now in the address of a shared board,
+`/cloud-boards?shared=…&owner=…&board=…&panel=article&articleId=<id>`, and
+opening that address opens the article. The board says `"linkable":
+["articleId"]`.
+
+- **`facade/link.ts` holds it, for both hosts.** The keys are read into the
+  state a facade starts with, so `init` sends them the first time; the panel is
+  opened after the detail stack's own opening, which would otherwise close it.
+  After that the address is rewritten in place (`replaceState`) whenever the
+  open panel or a listed key changes. A key at its value in `state` is left
+  out, so a link says only what differs.
+- **Arriving is not a step.** A page opened from a link pushes no history
+  entry (`open(chain, { arriving: true })` in `detailStack.tsx`): the back bar
+  closes it in place, and the browser's back button leaves the way the reader
+  came. A reload of an open article reopens it from the address, filled, where
+  before the stack dropped it.
+- **A shared board's address is always its link.** Opening one from *Shared
+  with me*, or from the start page, used to set it without touching the
+  address, so there was nothing to copy. Both now navigate to the link and let
+  the code that follows links open it.
+- **Only the shared board's page writes its address** (`SharedBoard`'s
+  `linked`, set by the desktop cloud view). The playground's address names a
+  board in one browser, and the app's own Cloud tab has no address anybody
+  sees; neither is written to. An owner gets an article link by opening their
+  own board's member link, which admits them as owner.
+- **A facade cannot take the link's own names**: `panel`, `shared`, `owner`,
+  `board` are never read or written as state, whatever `linkable` says.
+- **The website opens every shared link in the desktop renderer**, phones
+  included, since `/cloud-boards` is the desktop view. The mobile view reads
+  and writes links the same way (tested) but no host turns it on. Step 8 is
+  where that shows.
+- **Not seen in a browser**: unit tests in both hosts, under StrictMode too, and
+  a test in hkp-node that a member is sent `linkable`.
+- **Headlines in the list were buttons**, which reads as a toolbar, not a
+  site. `text` now takes `actions`: drawn as a link (accent, underlined under
+  the pointer, Tab and Enter) that runs them, and `bold` for a headline. The
+  list's titles use it; the button's `selected` marking of the current article
+  went with it, since the article is a page of its own now.
 
 ---
 

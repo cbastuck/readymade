@@ -21,6 +21,10 @@ import { FacadeBoardActionsProvider } from "./FacadeBoardActions";
 import { FacadePanelNavigationContext } from "./FacadePanelNavigation";
 import { FacadeBindingsProvider } from "./FacadeBindingsContext";
 import { SwimlaneDragProvider } from "./SwimlaneDragContext";
+import { pageChain, pageOf } from "./details";
+import { DetailBar, useDetailStack } from "./detailStack";
+import { facadeColumnStyle, facadeRootProps } from "./theme";
+import { FacadeLinkOptions, initialFacadeState, useFacadeLink } from "./link";
 
 type FacadeRendererProps = {
   facade: FacadeDescriptor;
@@ -33,6 +37,11 @@ type FacadeRendererProps = {
    * as long as the board is open, and it says so.
    */
   onFacadeChange?: (facade: FacadeDescriptor) => void;
+  /**
+   * Set where the window's address is a link to this board: the facade opens
+   * on the panel and state it names, and keeps it up to date (`link.ts`).
+   */
+  link?: FacadeLinkOptions;
 };
 
 export default function FacadeRenderer({
@@ -41,10 +50,11 @@ export default function FacadeRenderer({
   boardName,
   runtimeContent,
   onFacadeChange,
+  link,
 }: FacadeRendererProps) {
   // ── facade state store ───────────────────────────────────────────────────
   const [facadeState, setFacadeStateRaw] = useState<Record<string, unknown>>(
-    () => facade.state ?? {},
+    () => initialFacadeState(facade, link),
   );
 
   // What was written to each key, newest first, and by whom — so the state
@@ -58,7 +68,7 @@ export default function FacadeRenderer({
   const [sendLog] = useState(() => createSendLog(MAX_HISTORY));
 
   useEffect(() => {
-    setFacadeStateRaw(facade.state ?? {});
+    setFacadeStateRaw(initialFacadeState(facade, link));
     setStateHistory({});
     sendLog.clear();
   }, [boardName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -139,26 +149,89 @@ export default function FacadeRenderer({
   // it opens as, and that answer is the tab everybody uses. Editing the facade
   // can rename or drop a tab, so what is on screen is resolved against the
   // faces that exist rather than trusted.
-  const { shared, faces } = resolveFaces(draftFacade);
+  const { shared: allShared, faces: allFaces } = resolveFaces(draftFacade);
   const [chosenTab, setChosenTab] = useState<string | null>(() =>
     defaultFaceId(facade),
   );
   useEffect(() => {
     setChosenTab(defaultFaceId(facade));
   }, [boardName]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── pages ────────────────────────────────────────────────────────────────
+  // A detail that opens as a page (`opens: "page"`) is not one of the
+  // columns: it takes the facade's place while it is open, with the details
+  // beside it that are on it, and the rest of the facade waits underneath as
+  // it was left.
+  const allPanels = draftFacade.panels;
+  const onFacade = (panels: typeof allPanels) =>
+    panels.filter((panel) => pageOf(allPanels, panel.id) === null);
+  const shared = onFacade(allShared);
+  const faces = allFaces.map((face) => ({
+    ...face,
+    panels: onFacade(face.panels),
+  }));
   const shownFace = currentFace(faces, chosenTab);
+  const pages = allPanels.filter((panel) => pageOf(allPanels, panel.id) === panel.id);
+  const panelsOnPage = (page: string) =>
+    allPanels.filter((panel) => pageOf(allPanels, panel.id) === page);
+
+  const details = useDetailStack(boardName);
+  const shownPageId = details.opened[details.opened.length - 1];
+  const shownPage = pages.find((panel) => panel.id === shownPageId) ?? null;
+  const masterOfPage = shownPage
+    ? allPanels.find((panel) => panel.id === shownPage.detailOf)
+    : undefined;
+
+  // A page opened for something new starts at its top, not wherever the last
+  // one was left — in every panel on it, since each scrolls by itself here.
+  const pageLayer = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    pageLayer.current?.querySelectorAll<HTMLElement>("*").forEach((node) => {
+      if (node.scrollTop) {
+        node.scrollTop = 0;
+      }
+    });
+  }, [shownPageId, details.openings]);
 
   // Panels sit side by side here, details beside their masters, so bringing
   // one on screen is choosing the tab it is on — and nothing, for a panel
-  // that is on screen whichever tab is chosen.
+  // that is on screen whichever tab is chosen. A page is opened, over the
+  // pages it is reached through; and a panel on the facade itself closes
+  // whatever page is open, since it is underneath.
   const navigation = {
-    showPanel: (id: string) => {
+    showPanel: (id: string, { arriving = false } = {}) => {
+      const chain = pageChain(allPanels, id);
+      if (chain.length) {
+        const already =
+          chain[chain.length - 1] !== id &&
+          chain.length === details.opened.length &&
+          chain.every((page, i) => details.opened[i] === page);
+        if (!already) {
+          details.open(chain, { arriving });
+        }
+        return;
+      }
+      if (details.opened.length) {
+        details.open([]);
+      }
       const face = faces.find((f) => f.panels.some((p) => p.id === id));
       if (face) {
         setChosenTab(face.tab.id);
       }
     },
   };
+  useFacadeLink({
+    facade,
+    boardName,
+    link,
+    state: facadeState,
+    openPanel: shownPageId,
+    showPanel: (id) => navigation.showPanel(id, { arriving: true }),
+  });
+
+  const theme = draftFacade.theme;
+  const root = facadeRootProps(theme);
+  const column = facadeColumnStyle(theme);
 
   // ── vertical (runtime) splitter ──────────────────────────────────────────
   const DEFAULT_RUNTIME_HEIGHT = Math.round(window.innerHeight * 0.4);
@@ -275,13 +348,14 @@ export default function FacadeRenderer({
           boardContext={boardContext}
         />
         <div
+          data-facade-accent={root["data-facade-accent"]}
           style={{
             display: "flex",
             flexDirection: "column",
             height: "100%",
             background: "hsl(var(--background))",
             overflow: "hidden",
-            fontFamily: "'Recursive', monospace",
+            ...root.style,
           }}
         >
           {/* The board, with the editor alongside it */}
@@ -313,33 +387,88 @@ export default function FacadeRenderer({
                   overflow: "hidden",
                   display: "flex",
                   flexDirection: "column",
+                  position: "relative",
                 }}
               >
-                {/* Panels no tab claims, on screen whichever tab is chosen.
-                    Every panel, for a facade with no tabs at all. */}
-                {shared.length > 0 && (
-                  <PanelRow
-                    panels={shared}
-                    boardContext={boardContext}
-                    widthsKey={boardName}
-                  />
+                {/* Hidden rather than unmounted under an open page, and by
+                    visibility rather than display, so the list is still
+                    scrolled to the article a reader came from. */}
+                <div
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    overflow: "hidden",
+                    display: "flex",
+                    flexDirection: "column",
+                    visibility: shownPage ? "hidden" : undefined,
+                    ...column,
+                  }}
+                >
+                  {/* Panels no tab claims, on screen whichever tab is chosen.
+                      Every panel, for a facade with no tabs at all. */}
+                  {shared.length > 0 && (
+                    <PanelRow
+                      panels={shared}
+                      boardContext={boardContext}
+                      widthsKey={boardName}
+                    />
+                  )}
+                  {faces.length > 0 && (
+                    <FacadeTabBar
+                      tabs={faces.map((face) => face.tab)}
+                      active={shownFace?.tab.id ?? null}
+                      onSelect={setChosenTab}
+                    />
+                  )}
+                  {faces.map((face) => (
+                    <PanelRow
+                      key={face.tab.id}
+                      panels={face.panels}
+                      boardContext={boardContext}
+                      widthsKey={`${boardName}#${face.tab.id}`}
+                      hidden={face.tab.id !== shownFace?.tab.id}
+                    />
+                  ))}
+                </div>
+                {/* Every page stays mounted, like a hidden tab: what it reads
+                    is still being read while nobody is looking at it. */}
+                {pages.length > 0 && (
+                  <div
+                    ref={pageLayer}
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: shownPage ? "flex" : "none",
+                      flexDirection: "column",
+                      background: "hsl(var(--background))",
+                    }}
+                  >
+                    <div
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        ...column,
+                      }}
+                    >
+                      <DetailBar
+                        title={shownPage?.title}
+                        back={masterOfPage?.title || "Back"}
+                        onBack={details.back}
+                      />
+                      {pages.map((page) => (
+                        <PanelRow
+                          key={page.id}
+                          panels={panelsOnPage(page.id)}
+                          boardContext={boardContext}
+                          widthsKey={`${boardName}@${page.id}`}
+                          hidden={page.id !== shownPage?.id}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 )}
-                {faces.length > 0 && (
-                  <FacadeTabBar
-                    tabs={faces.map((face) => face.tab)}
-                    active={shownFace?.tab.id ?? null}
-                    onSelect={setChosenTab}
-                  />
-                )}
-                {faces.map((face) => (
-                  <PanelRow
-                    key={face.tab.id}
-                    panels={face.panels}
-                    boardContext={boardContext}
-                    widthsKey={`${boardName}#${face.tab.id}`}
-                    hidden={face.tab.id !== shownFace?.tab.id}
-                  />
-                ))}
               </div>
 
               {/* Draggable divider + runtime drawer — always mounted so service UIs stay alive */}

@@ -4,7 +4,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import FacadeRenderer from "../FacadeRenderer";
 import MobileFacadeView from "hkp-frontend/src/views/playground/mobile/MobileFacadeView";
 import type { BoardContextState } from "hkp-frontend/src/BoardContext";
-import { detailChain, isDetail, rootMasterOf } from "../details";
+import {
+  detailChain,
+  isDetail,
+  pageChain,
+  pageOf,
+  rootMasterOf,
+} from "../details";
 import type { FacadeDescriptor, FacadePanel } from "../types";
 
 /**
@@ -189,6 +195,112 @@ describe("a detail on the desktop", () => {
         boardContext={boardContext}
         boardName="details-board"
         runtimeContent={null}
+      />,
+    );
+    expect(onScreen(screen.getByText("the discussion"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    await waitFor(() =>
+      expect(onScreen(screen.getByText("the discussion"))).toBe(true),
+    );
+  });
+});
+
+describe("a detail that opens as a page", () => {
+  const paged = {
+    ...facade,
+    panels: [
+      facade.panels[0],
+      {
+        ...panel("discussion", "the discussion", {
+          detailOf: "stories",
+          opens: "page",
+        }),
+        layout: {
+          direction: "column",
+          items: [
+            { type: "text", placeholder: "the discussion" },
+            {
+              type: "button",
+              label: "Replies",
+              actions: [{ type: "show-panel", panel: "replies" }],
+            },
+          ],
+        },
+      },
+      panel("replies", "the replies", { detailOf: "discussion" }),
+    ],
+  } as unknown as FacadeDescriptor;
+
+  const show = () =>
+    render(
+      <FacadeRenderer
+        facade={paged}
+        boardContext={boardContext}
+        boardName="pages-board"
+        runtimeContent={null}
+      />,
+    );
+
+  it("knows which page a panel is on", () => {
+    expect(pageChain(paged.panels, "replies")).toEqual(["discussion"]);
+    expect(pageOf(paged.panels, "replies")).toBe("discussion");
+    expect(pageOf(paged.panels, "discussion")).toBe("discussion");
+    expect(pageOf(paged.panels, "stories")).toBeNull();
+    // Without a master it is no detail, and so no page either.
+    expect(
+      pageOf([panel("lonely", "l", { opens: "page" })], "lonely"),
+    ).toBeNull();
+  });
+
+  it("is not beside its master on the desktop", () => {
+    show();
+    expect(onScreen(screen.getByText("the stories"))).toBe(true);
+    expect(onScreen(screen.getByText("the discussion"))).toBe(false);
+    expect(onScreen(screen.getByText("the replies"))).toBe(false);
+  });
+
+  it("opens in place of the facade, with its details beside it", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    await waitFor(() =>
+      expect(onScreen(screen.getByText("the discussion"))).toBe(true),
+    );
+    expect(onScreen(screen.getByText("the replies"))).toBe(true);
+    expect(onScreen(screen.getByText("the stories"))).toBe(false);
+    expect(window.history.state?.hkpFacadeDetail?.opened).toEqual([
+      "discussion",
+    ]);
+
+    // Showing a detail already on the page is no step to take back.
+    fireEvent.click(screen.getByRole("button", { name: "Replies" }));
+    expect(window.history.state?.hkpFacadeDetail?.depth).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to stories" }));
+    await waitFor(() =>
+      expect(onScreen(screen.getByText("the stories"))).toBe(true),
+    );
+    expect(onScreen(screen.getByText("the discussion"))).toBe(false);
+  });
+
+  it("closes on the browser's back button", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    await waitFor(() =>
+      expect(onScreen(screen.getByText("the discussion"))).toBe(true),
+    );
+    act(() => {
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    });
+    expect(onScreen(screen.getByText("the stories"))).toBe(true);
+    expect(onScreen(screen.getByText("the discussion"))).toBe(false);
+  });
+
+  it("opens on a phone the way every detail does", async () => {
+    render(
+      <MobileFacadeView
+        facade={paged}
+        boardContext={boardContext}
+        boardName="pages-board"
       />,
     );
     expect(onScreen(screen.getByText("the discussion"))).toBe(false);

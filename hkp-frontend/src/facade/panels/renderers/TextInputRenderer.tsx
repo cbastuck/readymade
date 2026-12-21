@@ -123,7 +123,7 @@ export function TextInputRenderer({
               fontSize: 13,
               lineHeight: 1.4,
               outline: "none",
-              fontFamily: "monospace",
+              fontFamily: "var(--hkp-facade-font, monospace)",
             }}
           />
         ) : (
@@ -149,7 +149,7 @@ export function TextInputRenderer({
               color: "hsl(var(--foreground))",
               fontSize: 13,
               outline: "none",
-              fontFamily: "monospace",
+              fontFamily: "var(--hkp-facade-font, monospace)",
             }}
           />
         )}

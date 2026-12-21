@@ -10,10 +10,48 @@ const OPTIONAL_PROPERTIES: Record<string, Record<string, ValueKind>> = {
     mono: "boolean",
     wrap: "boolean",
     href: "string",
+    bold: "boolean",
+  },
+  markdown: {
+    fontSize: "number",
+    placeholder: "string",
+  },
+  image: {
+    src: "string",
+    alt: "string",
+    aspect: "string",
+    fit: "string",
+    height: "number",
+    radius: "number",
+    title: "string",
+    subtitle: "string",
   },
   repeat: {
+    display: "string",
+    loop: "boolean",
     stripe: "json",
     gap: "number",
+  },
+  form: {
+    submitLabel: "string",
+    resetLabel: "string",
+    confirm: "string",
+    key: "string",
+    saved: "json",
+    refused: "json",
+    afterSave: "json",
+  },
+  // Not widgets: what the editor offers on a panel and on the facade itself,
+  // chosen by `kind` rather than by a `type` they do not have.
+  panel: {
+    title: "string",
+    width: "string",
+    detailOf: "string",
+    opens: "string",
+  },
+  facade: {
+    theme: "json",
+    linkable: "json",
   },
 };
 
@@ -23,6 +61,9 @@ type Props<T extends object> = {
   // Fields shown elsewhere in the editor — a panel's layout, the facade's
   // panels — and so not listed here. They are kept as they are on a change.
   omit?: string[];
+  // What is selected where it is not a widget, for the fields to offer:
+  // "panel" or "facade". A layout node is known by its own `type`.
+  kind?: "panel" | "facade";
 };
 
 /**
@@ -33,6 +74,7 @@ export function PropertyPanel<T extends object = LayoutItem>({
   node,
   onChange,
   omit = [],
+  kind,
 }: Props<T>) {
   if (!node) {
     return (
@@ -50,7 +92,7 @@ export function PropertyPanel<T extends object = LayoutItem>({
     );
   }
 
-  const nodeType = (node as any).type ?? "container";
+  const nodeType = kind ?? (node as any).type ?? "container";
   const optionalForType = OPTIONAL_PROPERTIES[nodeType] ?? {};
   const hidden = new Set(["items", "template", ...omit]);
   const existingEntries = Object.entries(node).filter(

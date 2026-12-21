@@ -1581,3 +1581,38 @@ blockquote:after {
 .hkp-block-use-bar--selected {
   box-shadow: 0 0 0 2px var(--hkp-accent, #0abcfb) !important;
 }
+
+/* A facade's own accent (`theme.accent`, facade/theme.ts). The root carries
+   the accent's light and dark values and what is written on it; these rules
+   choose between them and put the choice where the widgets already look —
+   `--hkp-accent` for links, tabs and dots, `--primary` for filled buttons. Set
+   here rather than inline so a dark screen can still win. */
+[data-facade-accent] {
+  --facade-accent: var(--facade-accent-light);
+  --hkp-accent: hsl(var(--facade-accent));
+  --hkp-accent-dim: hsl(var(--facade-accent) / 0.12);
+  --primary: var(--facade-accent);
+  --primary-foreground: var(--facade-accent-on);
+  --ring: var(--facade-accent);
+}
+.dark [data-facade-accent] {
+  --facade-accent: var(--facade-accent-dark);
+}
+
+/* A `text` widget that opens something (facade/panels/renderers/TextRenderer.tsx):
+   underlined under the pointer or the keyboard's focus, the way a link on a web
+   page says it can be followed. */
+.hkp-facade-link {
+  cursor: pointer;
+  outline: none;
+}
+.hkp-facade-link:hover,
+.hkp-facade-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.hkp-facade-link:focus-visible {
+  outline: 2px solid var(--hkp-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

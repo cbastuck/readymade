@@ -203,9 +203,24 @@ above the bar, and `defaultTab` — which is not remembered between visits — i
 what everybody gets. A panel can also be another's **detail** (`detailOf`) — a
 story's discussion beside the list of stories. Where they fit side by side they
 are; on a phone the detail opens in place of its master, from a `show-panel`
-action, with a way back to the list as it was left. **Notices** are what a board says without being looked at: a
-toast raised from what a service reports, instead of a row kept free for a
-problem that is usually not there.
+action, with a way back to the list as it was left. A detail marked
+`"opens": "page"` opens that way on a wide screen too, in place of the whole
+facade — an article rather than a column beside its list. **Notices** are what
+a board says without being looked at: a toast raised from what a service
+reports, instead of a row kept free for a problem that is usually not there.
+
+A facade can also have a **look of its own**, for a board that is a site
+rather than a tool: `"theme": { "accent": "blue", "font": "serif",
+"maxWidth": 880 }` — an accent by name, a sans, serif or monospace font, and
+a centred column no wider than that many pixels. Each is a name the app knows
+how to draw in light and dark, never CSS of the board's own.
+
+And a facade can say what a **link** to it may open on: `"linkable":
+["articleId"]` lets a shared board's address name a panel and those state keys,
+`…&panel=article&articleId=<id>`. The keys are set before `init` runs, so the
+board loads that article as it opens, and the address follows the facade from
+then on — whatever is open is what gets copied. A key not listed is never read
+from an address ([Cloud boards](./cloud-boards.md#sharing-a-board-members)).
 
 A facade can say **who it is being shown to**: `{ "$user": "name" }` or
 `{ "$user": "email" }`, usable wherever a `{ "$state": … }` reference is — in a
@@ -230,7 +245,7 @@ has three items at the top:
 
 - **Panels**: each panel and its layout. Select a panel or a widget to change
   its properties. Selecting Panels itself shows the facade's own settings
-  (`layout`, `tabs`, `defaultTab`).
+  (`layout`, `tabs`, `defaultTab`, `theme`, `linkable`).
 - **State**: every facade state key, with its value now, the widgets that write
   and read it, and its recent writes.
 - **Actions and Updates**: what the facade does by itself. That's the

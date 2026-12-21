@@ -399,6 +399,67 @@ was left.
 - A `detailOf` naming a panel the facade does not have is ignored, and the panel is an
   ordinary one again.
 
+**A detail that is a page — `opens`.** Some details are read rather than glanced at: an
+article picked from a list wants the whole width, not a column beside the list. Add
+`"opens": "page"` and a wide screen does what a phone does — `show-panel` opens it in place
+of the whole facade (tabs included), under the same back bar, and the browser's back
+button closes it:
+
+```json
+{ "id": "article", "title": "Article", "detailOf": "news", "opens": "page", "layout": { ...LayoutItem } }
+```
+
+- A detail of a page (without `opens` of its own) opens with it, beside it.
+- `show-panel` naming a panel on the facade itself closes the open page — end a Delete on
+  the page with `{ "type": "show-panel", "panel": "news" }` to land back on the list.
+- `width` means nothing on a page's master any more once its only neighbour is a page:
+  drop it.
+
+### The facade's look — `theme`
+
+A facade is drawn in the app's own look — its accent, a monospace font, the whole window.
+A board meant to be a site, not a tool, says otherwise:
+
+```json
+"theme": { "accent": "blue", "font": "serif", "maxWidth": 880 }
+```
+
+| Field      | Values                                                     | Absent              |
+| ---------- | ---------------------------------------------------------- | ------------------- |
+| `accent`   | `blue` `teal` `green` `amber` `red` `rose` `violet`        | the app's accent    |
+| `font`     | `sans` `serif` `mono`                                      | `mono`              |
+| `maxWidth` | pixels, at least 320; the facade becomes a centred column  | the whole window    |
+
+Names, not CSS: an accent is a pair (light and dark screens) with a legible colour for
+button labels, so a value that is not one of these names is ignored. The accent reaches
+buttons, links, the chosen tab and the carousel's dots; the font reaches every widget but
+the ones that show code or numbers.
+
+### A link to one thing — `linkable`
+
+A shared board's address can open on one panel with the state it needs — a link to one
+article rather than to the site. Name the state keys a link may set:
+
+```json
+"state": { "articleId": "" },
+"linkable": ["articleId"]
+```
+
+and `…&panel=article&articleId=<id>` opens the `article` panel (a page or detail opens as
+where the reader arrived: back closes it in place) with `articleId` already set.
+
+- **The keys are set before `init` runs**, so `init` loads the thing through
+  `{ "$state": "articleId" }` — make sure it sends that key, and that the read behind it
+  answers for the id it is given.
+- **The address follows the facade.** Opening a panel or changing a listed key rewrites it,
+  so what a reader is looking at is what they copy. A key at its value in `state` is left
+  out.
+- A key not listed is never read from an address. Values arrive as text, or as a number or
+  boolean where `state` starts the key as one. `panel` and the link's own parameters
+  (`shared`, `owner`, `board`) cannot be listed.
+- Only where the address is the board's link: a shared board's page. The playground's
+  address is not written.
+
 ### Kept for the owner — `visibleTo`
 
 A board meant to be deployed and shared has controls only its owner should have — going on
@@ -675,6 +736,59 @@ own inputs send: `2026-09-24`, `14:00`, or `2026-09-24T14:00` for a date with a 
 time. A statement storing it with a space
 says so itself (`replace($starts, 'T', ' ')`); SQLite's date functions read both.
 
+**form** — fields filled in together and sent once: an article, a booking with a name and a
+phone number, anything that is stored as one record. Reach for it instead of several
+`text-input`s whenever the values only make sense together — each `text-input` sends by itself,
+so a title would be stored before its text exists.
+
+```json
+{
+  "type": "form",
+  "source": { "serviceUuid": "editing", "path": "rows.0" },
+  "submitLabel": "Publish",
+  "resetLabel": "Start over",
+  "confirm": "Publish this for everybody on the site?",
+  "fields": [
+    { "name": "title", "label": "Title", "required": true },
+    { "name": "date",  "label": "Date",  "input": "date", "default": "today" },
+    { "name": "image", "label": "Picture", "input": "image", "preview": "imageUrl" },
+    { "name": "body",  "label": "Text",  "input": "markdown", "required": true, "rows": 14 }
+  ],
+  "actions": [
+    { "type": "process", "serviceUuid": "head",
+      "payload": { "intent": "publish", "id": { "$state": "editingId" }, "article": "$$input" } }
+  ],
+  "saved":   { "serviceUuid": "published", "path": "rows.0.id" },
+  "refused": [{ "serviceUuid": "save", "path": "error" }],
+  "afterSave": [{ "type": "show-panel", "panel": "news" }]
+}
+```
+
+- **`$$input` is the object of all fields**, by `name`. `sql` binds an object as JSON text, so
+  a statement reads it with `json_extract($article, '$.title')` — no Map needed to flatten it.
+- **`input`**: `text` (default), `multiline`, `markdown` (a text area with a Preview),
+  `date` (sent as `YYYY-MM-DD`; `"default": "today"` is the day on the device), `image`.
+- **`source` fills the fields to change a record.** Once: the same record read again (by
+  `key`, default `id`) leaves what is being typed alone. Only a different record, or none,
+  replaces it — so every request the facade sends must carry whatever decides which record
+  the source reads (`editingId` above), or reading the board again for something else
+  empties the form. A query for it that always answers one row, with `NULL` where a new
+  record has nothing, gives the fields their defaults.
+- **`saved` is what lets go of the text.** The form waits for it to arrive with something
+  in it, then empties and runs `afterSave`. Point it at a read *after* everything that can
+  refuse, never at the statement that writes — that one answers before the rest has run.
+  While waiting, anything in `refused` arriving with something in it keeps the text and
+  shows the reason under the button; after 30 seconds without either it gives the button
+  back and says so. Without `saved` it empties as soon as it has sent.
+- **`image`** sends `{ base64, mediaType, width, height }` for a new picture — redrawn on the
+  device as a JPEG no longer than 1600 px, which also drops where a photo was taken — `""`
+  when the picture was removed, and the record's own value otherwise. `preview` names the
+  record field holding the address of the picture it has now. Store it on hkp-node by
+  writing `{ "op": "write", "path": <a name the board makes>, "base64": … }` to `storage`;
+  never take the file name from the request (`boards/news-site-demo-board.json`).
+- `confirm` is asked before anything is sent; `resetLabel` adds a button that puts back the
+  record, or the defaults.
+
 **knob** — rotary control with optional markers and live readout:
 
 ```json
@@ -834,6 +948,24 @@ http(s):
 { "type": "text", "source": { "serviceUuid": "radio", "path": "__hkpMount" }, "href": "{{value}}", "copyable": true }
 ```
 
+`actions` make the text a link **into the facade** — a headline in a list that opens its
+article. It is drawn the way a reader of a website expects a link: the accent colour,
+underlined under the pointer, reached by Tab and followed with Enter. Prefer it to a `button`
+whenever the thing clicked is the name of something to read rather than a command; a list of
+titles drawn as buttons reads as a toolbar. `bold` gives a headline its weight. With `actions`,
+`href` is not followed; a placeholder standing in for a value not yet arrived is no link.
+
+```json
+{
+  "type": "text", "placeholder": "{{item.title}}", "bold": true, "fontSize": 18,
+  "actions": [
+    { "type": "set-state", "key": "articleId", "value": "{{item.id}}" },
+    { "type": "process", "serviceUuid": "newsroom", "payload": { "articleId": "{{item.id}}" } },
+    { "type": "show-panel", "panel": "article" }
+  ]
+}
+```
+
 `value` shows something that is not a service's to say, in place of the source's value: facade
 state another widget published (`{ "$state": "key" }`), or who the facade is being shown to
 (`{ "$user": "name" }`, `{ "$user": "email" }`). On a deployed, shared board `name` is what the
@@ -857,6 +989,46 @@ and a member's copy of that query is empty (see the Meeting Poll board's `organi
 
 Nothing is linked where there is nothing to click, so a widget whose source has not answered yet
 shows its placeholder as plain text rather than as a link that goes nowhere.
+
+**markdown** — a document written in Markdown, shown formatted: an article's text, a help
+page, what a model wrote. Read like `text`: a `source`, or a `value` that is facade state or
+a literal — inside a `repeat`, the item's field:
+
+```json
+{ "type": "markdown", "value": "{{item.body}}", "fontSize": 15, "placeholder": "Nothing yet." }
+```
+
+The document is somebody's writing, so it can make nothing the page would run: HTML in it is
+shown as text, and a link or a picture in it is kept only with an http(s) address. Links open
+in a new tab. The parser is loaded only by a facade that has one of these.
+
+**image** — a picture from an address, optionally with a title over it and something to open:
+
+```json
+{
+  "type": "image",
+  "src": "{{item.imageUrl}}",
+  "alt": "{{item.title}}",
+  "aspect": "16/9",
+  "fit": "cover",
+  "title": "{{item.title}}",
+  "subtitle": "{{item.byline}}",
+  "actions": [{ "type": "show-panel", "panel": "article" }]
+}
+```
+
+`src` is the address, or `source` where `src` is absent or empty — so a row without a picture
+can fall back to a service's. Only http(s) addresses and inline raster pictures
+(`data:image/png|jpeg|webp|gif`) are drawn; anything else, and an address that fails to load,
+is no picture. `aspect` (a number, `"16/9"` or `"4:3"`) keeps the space before the picture
+loads; `height` fixes it instead. `title` and `subtitle` are drawn over the bottom on a
+darkening gradient; with no picture they stay, on a tinted ground, so a list where some items
+have pictures keeps one shape. With neither a picture nor a title it is left out. With
+`actions` it is clickable and focusable, and Enter or Space presses it.
+
+Have the service hand over a finished address: a query that joins an endpoint's address to a
+stored file name, and answers `''` while the `hkp-mount://` reference has not resolved yet, as
+the News Site's `headlines` does. A reference itself is not an address and draws nothing.
 
 **audio-player** — a service's list of audio files, played through as one sitting. Reach for
 this rather than a `repeat` of links whenever what the board produces is something a person
@@ -1077,6 +1249,28 @@ still uses the whole width.
 own labels, their own payloads and whether they are on offer beats a facade trying to work any of
 that out — there are no conditionals in a layout, and the service is where the rules already live.
 
+`"display": "carousel"` shows the items one at a time, full width, with arrows, a dot per
+item, swiping and the arrow keys — the newest few articles at the top of a front page. A slide
+is the template, so it is any widget; an `image` with a `title` over it is the usual one. It
+never moves by itself. `"loop": true` goes round from the last item to the first. `columns`,
+`direction`, `wrap` and `stripe` do not apply to it; `frame` does:
+
+```json
+{
+  "type": "repeat",
+  "display": "carousel",
+  "source": { "serviceUuid": "headlines", "path": "rows" },
+  "template": {
+    "type": "image",
+    "src": "{{item.imageUrl}}",
+    "title": "{{item.title}}",
+    "subtitle": "{{item.byline}}",
+    "aspect": "16/9",
+    "actions": [{ "type": "set-state", "key": "articleId", "value": "{{item.id}}" }]
+  }
+}
+```
+
 For a timetable specifically, reach for **calendar** rather than a `repeat` with a column count:
 a repeat of buttons can carry the same information and still not read as a calendar.
 
@@ -1141,4 +1335,6 @@ import myBoard from "../../../boards/my-board.json";
 - [ ] Controls for setting the board up are behind their own tab, and `defaultTab` names the one people use
 - [ ] Panels sharing a row declare a `width` share where one of them plainly matters more
 - [ ] A panel showing the item picked from another panel is that panel's `detailOf`, and the button that picks it ends with `show-panel`
+- [ ] A detail that is read rather than glanced at (an article, a document) has `"opens": "page"`
+- [ ] Values stored together as one record are one `form`, its `saved` pointing at a read after everything that can refuse
 - [ ] Every service that can refuse a request has a notice on it, and no panel keeps a row free for an error

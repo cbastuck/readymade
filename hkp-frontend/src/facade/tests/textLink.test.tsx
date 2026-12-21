@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { LayoutNode } from "../panels/LayoutNode";
 import type { BoardContextState } from "hkp-frontend/src/BoardContext";
 import type { LayoutItem } from "../types";
+import { FacadeStateContext } from "../FacadeStateContext";
 
 /**
  * A text widget that names somewhere to go.
@@ -182,5 +183,88 @@ describe("a text widget with an href", () => {
       (el) => el.textContent === "Details" && el.children.length === 0,
     ) as HTMLElement;
     expect(summaryDiv.style.color).toBe("rgb(30, 41, 59)");
+  });
+});
+
+describe("a text widget with actions", () => {
+  /** Renders a node in a facade whose state writes go to `setState`. */
+  function renderActing(item: LayoutItem) {
+    const setState = vi.fn();
+    const view = render(
+      <FacadeStateContext.Provider value={{ state: {}, setState }}>
+        <LayoutNode
+          item={item}
+          boardContext={boardContext}
+          panelContext={{ knobValues: {}, onKnobChange: () => {} }}
+        />
+      </FacadeStateContext.Provider>,
+    );
+    return { ...view, setState };
+  }
+
+  const headlines = {
+    type: "repeat",
+    items: [
+      { id: "a1", title: "First headline" },
+      { id: "a2", title: "Second headline" },
+    ],
+    template: {
+      type: "text",
+      placeholder: "{{item.title}}",
+      bold: true,
+      href: "https://example.com/elsewhere",
+      actions: [{ type: "set-state", key: "articleId", value: "{{item.id}}" }],
+    },
+  } as unknown as LayoutItem;
+
+  it("is a link into the facade, not a button and not an address", () => {
+    const { container } = renderActing(headlines);
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual([
+      "First headline",
+      "Second headline",
+    ]);
+    // Reached by Tab like a link on a page, and drawn as one.
+    expect(links[0].getAttribute("tabindex")).toBe("0");
+    expect(links[0].className).toContain("hkp-facade-link");
+    expect((links[0].firstElementChild as HTMLElement).style.color).toBe(
+      "var(--hkp-accent)",
+    );
+    expect((links[0].firstElementChild as HTMLElement).style.fontWeight).toBe(
+      "700",
+    );
+    // With actions, the address is not followed.
+    expect(container.querySelectorAll("a")).toHaveLength(0);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("runs its actions with its own item, by click and by Enter", async () => {
+    const { setState } = renderActing(headlines);
+    fireEvent.click(screen.getByRole("link", { name: "Second headline" }));
+    await waitFor(() =>
+      expect(setState).toHaveBeenCalledWith("articleId", "a2"),
+    );
+
+    setState.mockClear();
+    const first = screen.getByRole("link", { name: "First headline" });
+    // Space scrolls the page, as it does over a link.
+    fireEvent.keyDown(first, { key: " " });
+    fireEvent.keyDown(first, { key: "Enter" });
+    await waitFor(() =>
+      expect(setState).toHaveBeenCalledWith("articleId", "a1"),
+    );
+    expect(setState).toHaveBeenCalledTimes(1);
+  });
+
+  it("is no link while its value has not arrived", () => {
+    notified[0] = undefined;
+    renderActing({
+      type: "text",
+      source: { serviceUuid: "front", path: "rows.0.title" },
+      placeholder: "Loading…",
+      actions: [{ type: "set-state", key: "articleId", value: "x" }],
+    } as unknown as LayoutItem);
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(screen.getByText("Loading…")).toBeTruthy();
   });
 });

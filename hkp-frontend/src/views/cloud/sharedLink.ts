@@ -4,8 +4,11 @@ import { isLoopbackOrigin } from "../../core/runtimeReach";
 /**
  * A link to a board somebody shared.
  *
- * It names three things and carries nothing else: the coordinator the board
- * is deployed on, its owner, and the board. It is not a credential — opening
+ * It names three things: the coordinator the board is deployed on, its owner,
+ * and the board. Beside them it may carry what the board's facade opens on —
+ * a panel, and the state keys the facade declares linkable
+ * (`facade/link.ts`) — which the facade reads and writes itself. It is not a
+ * credential — opening
  * it gets a person nowhere unless the board's member list names the address
  * they sign in with.
  *
@@ -57,6 +60,9 @@ const PARAMS = {
   board: "board",
 } as const;
 
+/** The parameters a link names its board with: not a facade's to set. */
+export const SHARED_LINK_PARAMS: readonly string[] = Object.values(PARAMS);
+
 function sameAddress(a: string, b: string): boolean {
   const key = (url: string) => url.trim().replace(/\/+$/, "").toLowerCase();
   return key(a) === key(b);
@@ -69,12 +75,17 @@ export function createSharedBoardLink(
   // Members use the website's registered sign-in origin. The coordinator URL
   // is only the board's destination; the local frontend and playground links
   // have their own LAN sharing path (see BoardLink and Dropitapp).
+  return `${memberWebappOrigin(forAnotherDevice)}${CLOUD_PATH}${sharedBoardSearch(link)}`;
+}
+
+/** The query that names a shared board, as a location's `search`. */
+export function sharedBoardSearch(link: SharedBoardLink): string {
   const query = new URLSearchParams({
     [PARAMS.coordinator]: link.coordinatorUrl,
     [PARAMS.owner]: link.owner,
     [PARAMS.board]: link.boardName,
   });
-  return `${memberWebappOrigin(forAnotherDevice)}${CLOUD_PATH}?${query.toString()}`;
+  return `?${query.toString()}`;
 }
 
 /** The board a location's query names, or null when it names none. */

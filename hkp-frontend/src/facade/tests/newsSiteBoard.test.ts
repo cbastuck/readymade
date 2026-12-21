@@ -36,7 +36,14 @@ const BEN: Person = { sub: "auth0|ben", email: "ben@example.com", name: "Ben", r
 const IMAGES = "https://node.example/hosted/abc";
 let counter = 0;
 
-/** The board's pipeline on a database of its own, as its runtime calls it. */
+/**
+ * The board's pipeline on a database of its own, as its runtime calls it.
+ *
+ * Its SQL runs here as it is written. What runs around it is stood in for:
+ * the head Map, which names a new article and a new picture, and the branch
+ * that stores the picture, which says it did with `pictureStatus` (hkp-node's
+ * `news-site-board.test.ts` runs both for real).
+ */
 function newsroom() {
   const database = `news-site-test-${Date.now()}-${++counter}`;
   let actor: Record<string, unknown> = { kind: "local" };
@@ -68,12 +75,22 @@ function newsroom() {
   const run = async (
     runActor: Record<string, unknown>,
     payload: Record<string, unknown>,
+    { picture = "" } = {},
   ): Promise<Said> => {
     actor = runActor;
     said = {};
-    // What the Map at the head makes of a request: its own address for the
-    // pictures over whatever the request says.
-    let value: unknown = { intent: "none", ...payload, imageBase: IMAGES };
+    const id = `article-${++counter}`;
+    // What the head makes of a request, over whatever the request says, and
+    // what the branch storing a picture adds.
+    let value: unknown = {
+      intent: "none",
+      editingId: "",
+      ...payload,
+      imageBase: IMAGES,
+      newId: id,
+      pictureName: picture || `${id}.jpg`,
+      pictureStatus: picture ? 200 : 0,
+    };
     for (const svc of pipeline) {
       value = await svc.process(value);
       if (value === null) {
@@ -83,24 +100,37 @@ function newsroom() {
     return said;
   };
 
-  const act = (who: Person, payload: Record<string, unknown> = {}) =>
-    run({ kind: "person", ...who, expiresAt: Date.now() + 60_000 }, payload);
+  const act = (
+    who: Person,
+    payload: Record<string, unknown> = {},
+    options: { picture?: string } = {},
+  ) => run({ kind: "person", ...who, expiresAt: Date.now() + 60_000 }, payload, options);
 
-  /** An article, written and published by `who`. Answers with its id. */
+  /** What the form sends when Publish is pressed. */
+  const send = (
+    who: Person,
+    article: Record<string, unknown>,
+    { id = "", picture = "" } = {},
+  ) =>
+    act(
+      who,
+      { intent: "publish", id, editingId: "", article },
+      { picture },
+    );
+
+  /** An article, published by `who`. Answers with its id. */
   const publish = async (
     who: Person,
     title: string,
-    { date = "2026-12-01", body = "Some text.", image = "" } = {},
+    { date = "2026-12-01", body = "Some text.", image = "", id = "" } = {},
   ): Promise<string> => {
-    const started = await act(who, { intent: "start" });
-    await act(who, { intent: "set-title", value: title });
-    await act(who, { intent: "set-date", value: date });
-    if (image) {
-      await act(who, { intent: "set-image", value: image });
-    }
-    const done = await act(who, { intent: "publish", body });
+    const done = await send(
+      who,
+      { title, date, body, image: image ? { base64: "/9j/AAAA" } : "" },
+      { id, picture: image },
+    );
     expect(done["save-article"].error).toBeUndefined();
-    return started["the-draft"].rows[0].article;
+    return done.published.rows[0].id;
   };
 
   /** What the owner does in SQL by hand, past the board. */
@@ -114,7 +144,7 @@ function newsroom() {
   const titles = (answer: Said) =>
     answer.front.rows.map((row: Said) => row.title);
 
-  return { act, run, publish, byHand, titles };
+  return { act, run, send, publish, byHand, titles };
 }
 
 /** Every value of `key` in a document, however deep. */
@@ -126,6 +156,17 @@ function valuesOf(node: unknown, key: string, found: unknown[] = []): unknown[] 
       }
       valuesOf(value, key, found);
     }
+  }
+  return found;
+}
+
+/** Every object in a document whose `type` is this one, however deep. */
+function nodesOfType(node: unknown, type: string, found: any[] = []): any[] {
+  if (node && typeof node === "object") {
+    if ((node as Record<string, unknown>).type === type) {
+      found.push(node);
+    }
+    Object.values(node).forEach((child) => nodesOfType(child, type, found));
   }
   return found;
 }
@@ -153,9 +194,14 @@ describe("the news site board", () => {
     // A member may process but never configure.
     expect(valuesOf(board.facade, "configure")).toEqual([]);
     // A request cannot say where the pictures are.
-    expect(find("newsroom").state).toMatchObject({
+    // Nor which file a picture is written to, or what a new article is called.
+    expect(find("newsroom").state).toEqual({
       mode: "overwrite",
-      template: { imageBase: "hkp-mount://node/images" },
+      template: {
+        imageBase: "hkp-mount://node/images",
+        "pictureName=": "concat(uuid.v4(), '.jpg')",
+        "newId=": "uuid.v4()",
+      },
     });
   });
 
@@ -170,10 +216,91 @@ describe("the news site board", () => {
     expect(order.at(-1)).toBe("images");
   });
 
+  it("shows the newest as a carousel that opens an article, and an article as its picture and formatted text", () => {
+    const news = board.facade.panels.find((panel) => panel.id === "news")!;
+    const carousel = (news.layout.items as any[]).find(
+      (item) => item.display === "carousel",
+    );
+    expect(carousel).toMatchObject({
+      type: "repeat",
+      source: { serviceUuid: "headlines", path: "rows" },
+      template: { type: "image", src: "{{item.imageUrl}}", title: "{{item.title}}" },
+    });
+    expect(carousel.template.actions.at(-1)).toEqual({
+      type: "show-panel",
+      panel: "article",
+    });
+
+    const article = board.facade.panels.find((panel) => panel.id === "article")!;
+    const shown = (article.layout.items[0] as any).template.items as any[];
+    expect(shown.map((widget) => widget.type)).toEqual(
+      expect.arrayContaining(["image", "markdown"]),
+    );
+    expect(shown.find((widget) => widget.type === "markdown").value).toBe(
+      "{{item.body}}",
+    );
+  });
+
+  it("opens an article as a page of its own, and leaves it once it is deleted", () => {
+    const article = board.facade.panels.find((panel) => panel.id === "article")!;
+    expect(article).toMatchObject({ detailOf: "news", opens: "page" });
+    const buttons: any[] = [];
+    const walk = (node: any) => {
+      if (node?.type === "button") {
+        buttons.push(node);
+      }
+      for (const child of [...(node?.items ?? []), node?.template].filter(Boolean)) {
+        walk(child);
+      }
+    };
+    walk(article.layout);
+    const remove = buttons.find((button) => button.label === "Delete");
+    expect(remove.actions.at(-1)).toEqual({ type: "show-panel", panel: "news" });
+  });
+
+  it("looks like a site: its own accent and font, in a column", () => {
+    expect(board.facade.theme).toEqual({
+      accent: "blue",
+      font: "serif",
+      maxWidth: 880,
+    });
+  });
+
   it("says why anything a person asked for was refused", () => {
-    const noticed = board.facade.notices.map((notice) => notice.source.serviceUuid);
+    // Publish says it in the form, everything else as a notice.
+    const form = valuesOf(board.facade, "refused")[0] as Array<{ serviceUuid: string }>;
+    const told = [
+      ...board.facade.notices.map((notice) => notice.source.serviceUuid),
+      ...form.map((source) => source.serviceUuid),
+    ];
     const statements = services.filter((svc) => svc.serviceId === "sql");
-    expect(statements.filter((svc) => !noticed.includes(svc.uuid))).toEqual([]);
+    expect(statements.filter((svc) => !told.includes(svc.uuid))).toEqual([]);
+  });
+
+  it("writes an article in one form, sent once, and lets go of it once it is in", () => {
+    const [form] = nodesOfType(board.facade, "form");
+    expect(form).toMatchObject({
+      source: { serviceUuid: "editing", path: "rows.0" },
+      saved: { serviceUuid: "published", path: "rows.0.id" },
+    });
+    expect(form.fields.map((field: any) => [field.name, field.input ?? "text"])).toEqual([
+      ["title", "text"],
+      ["date", "date"],
+      ["image", "image"],
+      ["body", "markdown"],
+    ]);
+    // The whole article travels as one value, and the form is emptied after.
+    expect(form.actions).toEqual([
+      expect.objectContaining({
+        type: "process",
+        serviceUuid: "newsroom",
+        payload: expect.objectContaining({ intent: "publish", article: "$$input", editingId: "" }),
+      }),
+    ]);
+    // Every request says which article is being written, so that reading the
+    // board again for something else never swaps the form's record.
+    const requests = nodesOfType(board.facade, "process");
+    expect(requests.filter((request) => !("editingId" in request.payload))).toEqual([]);
   });
 });
 
@@ -197,12 +324,16 @@ describe("the news site, shared", () => {
 
   it("names the caller as the author, whatever the payload claims", async () => {
     const { act } = newsroom();
-    await act(BEN, { intent: "start", caller_email: ANNA.email });
-    await act(BEN, { intent: "set-title", value: "Mine", writer: ANNA.email });
     const done = await act(BEN, {
       intent: "publish",
-      body: "Text",
-      authorName: "Anna",
+      id: "",
+      article: {
+        title: "Mine",
+        date: "2026-12-01",
+        body: "Text",
+        authorName: "Anna",
+        authorEmail: ANNA.email,
+      },
       authorEmail: ANNA.email,
       caller_name: "Anna",
       caller_email: ANNA.email,
@@ -210,72 +341,65 @@ describe("the news site, shared", () => {
     expect(done.front.rows[0].byline).toMatch(/ · Ben$/);
   });
 
-  it("keeps a draft to its writer", async () => {
-    const { act } = newsroom();
-    await act(ANNA, { intent: "start" });
-    await act(ANNA, { intent: "set-title", value: "Secret" });
+  it("opens an article to change it, and a new one with nothing in it", async () => {
+    const { act, publish } = newsroom();
+    const fresh = await act(ANNA);
+    // No title, date or text: the form starts from its own defaults.
+    expect(fresh.editing.rows).toEqual([
+      expect.objectContaining({
+        id: "",
+        heading: "A new article",
+        title: null,
+        date: null,
+        body: null,
+      }),
+    ]);
 
-    const bens = await act(BEN, { intent: "set-title", value: "Spoiled" });
-    expect(bens["the-draft"].rows).toEqual([]);
-    await act(BEN, { intent: "discard" });
-    await act(BEN, { intent: "publish", body: "Text" });
-
-    const annas = await act(ANNA);
-    expect(annas["the-draft"].rows[0].title).toBe("Secret");
-    expect(annas.front.rows).toEqual([]);
+    const id = await publish(ANNA, "Sports day", { image: "relay.jpg" });
+    const editing = await act(BEN, { editingId: id });
+    expect(editing.editing.rows[0]).toMatchObject({
+      id,
+      heading: "Changing “Sports day”",
+      title: "Sports day",
+      date: "2026-12-01",
+      image: "relay.jpg",
+      imageUrl: `${IMAGES}/relay.jpg`,
+      body: "Some text.",
+    });
   });
 
-  it("refuses an article with no title or no text, and keeps the draft", async () => {
-    const { act } = newsroom();
-    await act(ANNA, { intent: "start" });
-    const untitled = await act(ANNA, { intent: "publish", body: "Text" });
+  it("refuses an article with no title or no text, and stops before reading anything again", async () => {
+    const { send, act } = newsroom();
+    const untitled = await send(ANNA, { title: " ", date: "2026-12-01", body: "Text" });
     expect(untitled["save-article"].error).toMatch(/an article needs a title/);
-    // The pipeline stops there, so nothing redraws what is being typed.
-    expect(untitled["the-draft"]).toBeUndefined();
+    // The pipeline stops there, so nothing redraws the form being typed into.
+    expect(untitled.editing).toBeUndefined();
+    expect(untitled.published).toBeUndefined();
 
-    await act(ANNA, { intent: "set-title", value: "Title" });
     for (const body of [undefined, "", " \n\t\r\n "]) {
-      const empty = await act(ANNA, { intent: "publish", body });
+      const empty = await send(ANNA, { title: "Title", date: "2026-12-01", body });
       expect(empty["save-article"].error).toMatch(/an article needs some text/);
     }
-
-    const after = await act(ANNA);
-    expect(after["the-draft"].rows[0].title).toBe("Title");
-    expect(after.front.rows).toEqual([]);
+    expect((await act(ANNA)).front.rows).toEqual([]);
   });
 
   it("takes a real day only, written year first", async () => {
-    const { act } = newsroom();
-    const started = await act(ANNA, { intent: "start" });
-    expect(started["the-draft"].rows[0].date).toMatch(/^\d{4}-\d\d-\d\d$/);
-    for (const value of ["20.12.2026", "2026-13-01", "2026-02-31", "", "soon"]) {
-      const refused = await act(ANNA, { intent: "set-date", value });
-      expect(refused["change-draft"].error, value).toMatch(/write the date as/);
+    const { send, publish, act } = newsroom();
+    for (const date of ["20.12.2026", "2026-13-01", "2026-02-31", "", "soon"]) {
+      const refused = await send(ANNA, { title: "T", date, body: "B" });
+      expect(refused["save-article"].error, date).toMatch(/write the date as/);
     }
-    const taken = await act(ANNA, { intent: "set-date", value: "2028-02-29" });
-    expect(taken["the-draft"].rows[0].date).toBe("2028-02-29");
+    const id = await publish(ANNA, "Leap", { date: "2028-02-29" });
+    expect((await act(ANNA, { editingId: id })).editing.rows[0].date).toBe("2028-02-29");
   });
 
-  it("takes the name of a picture file, never an address or a script", async () => {
-    const { act, publish } = newsroom();
-    await act(ANNA, { intent: "start" });
-    for (const value of [
-      "https://elsewhere.example/a.jpg",
-      "../secret.jpg",
-      ".hidden.png",
-      "folder/a.png",
-      "drawing.svg",
-      "page.html",
-      "jpg",
-    ]) {
-      const refused = await act(ANNA, { intent: "set-image", value });
-      expect(refused["change-draft"].error, value).toMatch(/a picture is a file name/);
+  it("takes no picture's name from the request", async () => {
+    const { send, act } = newsroom();
+    for (const image of ["https://elsewhere.example/a.jpg", "../secret.jpg", "sports-day.jpg"]) {
+      const done = await send(ANNA, { title: image, date: "2026-12-01", body: "B", image });
+      const id = done.published.rows[0].id;
+      expect((await act(ANNA, { editingId: id })).editing.rows[0].image, image).toBe("");
     }
-    await act(ANNA, { intent: "discard" });
-
-    await publish(ANNA, "With a picture", { image: "sports-day.jpg" });
-    const shown = await act(BEN, { imageBase: "https://evil.example" });
-    expect(shown["open-article"].rows[0].imageUrl).toBe(`${IMAGES}/sports-day.jpg`);
   });
 
   it("lists the newest first, ten at a time, and offers more while there is more", async () => {
@@ -298,6 +422,24 @@ describe("the news site, shared", () => {
     expect(titles(await act(BEN))).toHaveLength(10);
   }, 30_000);
 
+  it("puts the newest three at the top, each with its picture where it has one", async () => {
+    const { act, publish } = newsroom();
+    expect((await act(BEN)).headlines.rows).toEqual([]);
+    await publish(ANNA, "Oldest", { date: "2026-11-01", image: "old.jpg" });
+    await publish(ANNA, "Second", { date: "2026-11-02" });
+    await publish(BEN, "Third", { date: "2026-11-03", image: "relay.jpg" });
+    await publish(ANNA, "Newest", { date: "2026-11-04" });
+
+    const front = await act(BEN, { imageBase: "https://evil.example" });
+    expect(front.headlines.rows).toEqual([
+      expect.objectContaining({ title: "Newest", imageUrl: "", byline: "2026-11-04 · Anna" }),
+      expect.objectContaining({ title: "Third", imageUrl: `${IMAGES}/relay.jpg` }),
+      expect.objectContaining({ title: "Second", imageUrl: "" }),
+    ]);
+    // The list below still has every article.
+    expect(front.front.rows).toHaveLength(4);
+  });
+
   it("opens the article asked for, the newest otherwise, and marks it", async () => {
     const { act, publish } = newsroom();
     expect((await act(BEN))["open-article"].rows[0]).toMatchObject({
@@ -313,38 +455,34 @@ describe("the news site, shared", () => {
     expect(asked.front.rows.map((row: Said) => row.current)).toEqual([0, 1]);
   });
 
-  it("lets any member change an article, keeps its author, and says who changed it", async () => {
-    const { act, publish } = newsroom();
-    const id = await publish(ANNA, "Sports day");
+  it("lets any member change an article, keeps its author and picture, and says who changed it", async () => {
+    const { act, send, publish } = newsroom();
+    const id = await publish(ANNA, "Sports day", { image: "relay.jpg" });
 
-    const editing = await act(BEN, { intent: "edit", id });
-    expect(editing["the-draft"].rows[0]).toMatchObject({ article: id, title: "Sports day", body: "Some text." });
-    await act(BEN, { intent: "set-title", value: "Sports week" });
-    const done = await act(BEN, { intent: "publish", articleId: id, body: "Better text." });
-
+    const done = await send(
+      BEN,
+      { title: "Sports week", date: "2026-12-01", body: "Better text.", image: "relay.jpg" },
+      { id },
+    );
+    expect(done.published.rows).toEqual([{ id, title: "Sports week" }]);
     expect(done.front.rows).toHaveLength(1);
-    expect(done["open-article"].rows[0]).toMatchObject({ title: "Sports week", body: "Better text." });
+    expect(done["open-article"].rows[0]).toMatchObject({
+      title: "Sports week",
+      body: "Better text.",
+      imageUrl: `${IMAGES}/relay.jpg`,
+    });
     expect(done["open-article"].rows[0].byline).toMatch(/^2026-12-01 · Anna · changed by Ben on /);
-    expect(done["the-draft"].rows).toEqual([]);
-  });
+    // What the form is filled from next: a new article, as Publish asked.
+    expect(done.editing.rows[0].id).toBe("");
 
-  it("asks before an unfinished article gives way to another", async () => {
-    const { act, publish } = newsroom();
-    const id = await publish(ANNA, "Sports day");
-    expect((await act(BEN))["open-article"].rows[0].editPrompt).toBe("");
-
-    await act(BEN, { intent: "start" });
-    await act(BEN, { intent: "set-title", value: "Unfinished" });
-    // Starting again opens the one there is.
-    expect((await act(BEN, { intent: "start" }))["the-draft"].rows[0].title).toBe("Unfinished");
-    expect((await act(BEN))["open-article"].rows[0].editPrompt).toMatch(/unfinished article/);
-    expect((await act(BEN, { intent: "edit", id }))["the-draft"].rows[0].title).toBe("Sports day");
+    // Taking the picture away is a change too.
+    await send(BEN, { title: "Sports week", date: "2026-12-01", body: "B", image: "" }, { id });
+    expect((await act(BEN, { editingId: id })).editing.rows[0].image).toBe("");
   });
 
   it("lets any member delete an article, and refuses a change to it afterwards", async () => {
-    const { act, publish } = newsroom();
+    const { act, send, publish } = newsroom();
     const id = await publish(ANNA, "Sports day");
-    await act(ANNA, { intent: "edit", id });
 
     const deleted = await act(BEN, { intent: "delete", id });
     expect(deleted.front.rows).toEqual([]);
@@ -352,11 +490,12 @@ describe("the news site, shared", () => {
       title: "This article is no longer here",
       missing: 1,
     });
+    // Somebody still changing it is shown a new one.
+    expect((await act(ANNA, { editingId: id })).editing.rows[0].id).toBe("");
 
-    const late = await act(ANNA, { intent: "publish", body: "Still writing" });
+    const late = await send(ANNA, { title: "T", date: "2026-12-01", body: "Still writing" }, { id });
     expect(late["save-article"].error).toMatch(/was deleted while you were writing/);
-    // Her draft is not lost with it.
-    expect((await act(ANNA))["the-draft"].rows).toHaveLength(1);
+    expect(late.published).toBeUndefined();
   });
 
   it("keeps a deleted article, so that its owner can bring it back", async () => {
@@ -370,11 +509,9 @@ describe("the news site, shared", () => {
   it("never shows one person another's address", async () => {
     const { act, publish } = newsroom();
     const id = await publish(OWNER, "From the owner");
-    await act(ANNA, { intent: "edit", id });
-    await act(ANNA, { intent: "publish", body: "Changed" });
-    await act(OWNER, { intent: "start" });
+    await publish(ANNA, "From the owner", { id, body: "Changed" });
 
-    const bens = await act(BEN);
+    const bens = await act(BEN, { editingId: id });
     expect(bens["open-article"].rows[0].byline).toMatch(/the newsroom · changed by Anna/);
     expect(JSON.stringify(bens)).not.toContain("@");
   });
@@ -383,25 +520,33 @@ describe("the news site, shared", () => {
     const { act, run, publish } = newsroom();
     const id = await publish(ANNA, "Sports day");
     const nobody = { sub: "auth0|x", role: "member" };
+    const article = { title: "Mine", date: "2026-12-01", body: "Text" };
     for (const who of [
-      (payload: Said) => act(nobody, payload),
+      (payload: Said) => act(nobody as Person, payload),
       (payload: Said) => run({ kind: "mount" }, payload),
       (payload: Said) => run({ kind: "board" }, payload),
     ]) {
-      const claim = { caller_email: ANNA.email, writer: ANNA.email };
-      expect((await who({ intent: "start", ...claim }))["start-article"].error).toMatch(/verified address/);
-      expect((await who({ intent: "edit", id, ...claim }))["edit-article"].error).toMatch(/verified address/);
-      expect((await who({ intent: "delete", id, ...claim }))["delete-article"].error).toMatch(/verified address/);
+      const claim = { caller_email: ANNA.email, authorEmail: ANNA.email };
+      expect((await who({ intent: "publish", id: "", article, ...claim }))["save-article"].error)
+        .toMatch(/verified address/);
+      expect((await who({ intent: "publish", id, article, ...claim }))["save-article"].error)
+        .toMatch(/verified address/);
+      expect((await who({ intent: "delete", id, ...claim }))["delete-article"].error)
+        .toMatch(/verified address/);
     }
     expect((await act(BEN)).front.rows).toHaveLength(1);
   });
 
   it("works for the one person in a playground without sign-in", async () => {
     const { run } = newsroom();
-    const local = (payload: Said) => run({ kind: "local" }, payload);
-    await local({ intent: "start" });
-    await local({ intent: "set-title", value: "Trying it out" });
-    const done = await local({ intent: "publish", body: "Hello" });
+    const done = await run(
+      { kind: "local" },
+      {
+        intent: "publish",
+        id: "",
+        article: { title: "Trying it out", date: "2026-12-01", body: "Hello" },
+      },
+    );
     expect(done.front.rows[0]).toMatchObject({ title: "Trying it out" });
     expect(done.front.rows[0].byline).toMatch(/the newsroom$/);
   });

@@ -73,6 +73,8 @@ export type AskPersonForValue = (
 
 /**
  * Runs a widget's actions, in the order they are written and one at a time.
+ * Resolves with whether they all ran: false when the person declined a
+ * confirm or cancelled a prompt, which stops the rest.
  *
  * Order is the whole point of awaiting: a button that configures a service and
  * then asks it to do its job means *that* configuration. Both legs cross to a
@@ -134,7 +136,7 @@ export async function executeActions({
     payload: unknown;
     step?: number;
   }) => void;
-}): Promise<void> {
+}): Promise<boolean> {
   // What `$$input` stands for: the widget's value, until a prompt replaces it
   // with the person's answer.
   let input = value;
@@ -209,7 +211,7 @@ export async function executeActions({
       }
       const agreed = ask ? await ask({ ...act, question }) : false;
       if (!agreed) {
-        return;
+        return false;
       }
     } else if (act.type === "prompt") {
       const substitute = (template: unknown) =>
@@ -224,9 +226,10 @@ export async function executeActions({
           })
         : null;
       if (answer === null) {
-        return;
+        return false;
       }
       input = answer;
     }
   }
+  return true;
 }

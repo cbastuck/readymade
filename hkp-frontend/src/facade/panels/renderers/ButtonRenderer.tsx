@@ -53,7 +53,7 @@ export function ButtonRenderer({
           opacity: widget.disabled ? 0.55 : 1,
           fontSize: 13,
           fontWeight: 500,
-          fontFamily: "monospace",
+          fontFamily: "var(--hkp-facade-font, monospace)",
           ...press.style,
           // After the press feedback, so hovering the chosen one does not
           // make it look like any other for as long as the pointer is on it.

@@ -87,6 +87,56 @@ const cases: Record<
       { role: "shows", state: "reason", access: "reads" },
     ],
   },
+  markdown: {
+    widget: {
+      source: { serviceUuid: "open-article", path: "rows.0.body" },
+      value: { $state: "draft" },
+    },
+    bindings: [
+      { role: "shows", service: "open-article", path: "rows.0.body" },
+      { role: "shows", state: "draft", access: "reads" },
+    ],
+  },
+  image: {
+    widget: {
+      src: "https://pics.example/a.jpg",
+      source: { serviceUuid: "open-article", path: "rows.0.imageUrl" },
+      actions: [
+        { type: "set-state", key: "articleId", value: "a1" },
+        { type: "process", serviceUuid: "newsroom", payload: { articleId: "a1" } },
+      ],
+    },
+    bindings: [
+      { role: "shows", service: "open-article", path: "rows.0.imageUrl" },
+      { role: "sends", state: "articleId", access: "writes" },
+      { role: "sends", service: "newsroom", verb: "process" },
+    ],
+  },
+  form: {
+    widget: {
+      source: { serviceUuid: "editing", path: "rows.0" },
+      fields: [{ name: "title" }, { name: "image", input: "image", preview: "imageUrl" }],
+      actions: [
+        {
+          type: "process",
+          serviceUuid: "newsroom",
+          payload: { id: { $state: "editingId" }, article: "$$input" },
+        },
+      ],
+      saved: { serviceUuid: "published", path: "rows.0.id" },
+      refused: [{ serviceUuid: "save-article", path: "error" }],
+      afterSave: [{ type: "set-state", key: "editingId", value: "" }],
+    },
+    bindings: [
+      { role: "shows", service: "editing", path: "rows.0" },
+      { role: "sends", service: "newsroom", verb: "process" },
+      { role: "sends", state: "editingId", access: "reads" },
+      // What tells it whether what it sent was stored.
+      { role: "shows", service: "published", path: "rows.0.id" },
+      { role: "shows", service: "save-article", path: "error" },
+      { role: "sends", state: "editingId", access: "writes" },
+    ],
+  },
   button: {
     widget: {
       label: "Book",

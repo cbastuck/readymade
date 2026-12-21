@@ -251,6 +251,76 @@ export type EditorWidget = {
   actions?: WidgetAction[];
 };
 
+// One field of a form: what it is called in what the form sends, and how a
+// person fills it in.
+export type FormField = {
+  // The key it has in the object the form sends (`$$input`), and the field of
+  // the record it is filled from.
+  name: string;
+  label?: string;
+  // How it is filled in. Default: "text".
+  //   text      one line
+  //   multiline several lines of plain text
+  //   markdown  several lines of Markdown, with a preview of how it will look
+  //   date      a day, sent as YYYY-MM-DD
+  //   image     a picture from the device, scaled down and sent with the rest
+  input?: "text" | "multiline" | "markdown" | "date" | "image";
+  // Sending is refused, and the field says so, while this one is empty.
+  required?: boolean;
+  placeholder?: string;
+  // What a field holds while there is no record to fill it from. "today" is
+  // the day it is on the device, as YYYY-MM-DD.
+  default?: string;
+  // An image field only: the record's field holding the address of the
+  // picture it already has, to show until another is picked. The field itself
+  // holds whatever the record says (a file name, say) and is sent back as it
+  // is; a new picture is sent as { base64, mediaType, width, height }, and a
+  // removed one as "".
+  preview?: string;
+  // A multiline or markdown field's height, in lines. Default: 10.
+  rows?: number;
+};
+
+// Fields that are filled in together and sent once.
+//
+// Every other input sends as soon as it is used, which is right for a search
+// box and wrong for an article: the title would be stored before there is any
+// text, and the text with no title. A form holds what is typed until its
+// button is pressed, sends it all as one object — `$$input` in its actions —
+// and keeps it until the board says it was stored.
+//
+// It can be filled from a record (`source`) to change one. A record arriving
+// again while somebody types — the same one, read once more — leaves what they
+// typed alone; only a different record (by `key`) or none replaces it.
+export type FormWidget = {
+  type: "form";
+  fields: FormField[];
+  // The record to edit: an object with a field per form field. None, or a
+  // value that is not an object, is a new record: the fields' defaults.
+  source?: FacadeWidgetSource;
+  // Which field of the record says which record it is. Default: "id".
+  key?: string;
+  // The button. Default: "Save".
+  submitLabel?: string;
+  // A second button that drops what was typed: the fields go back to what the
+  // record says, or to their defaults without one. Absent, there is none.
+  resetLabel?: string;
+  // Asked before sending, as a button's `confirm` is.
+  confirm?: string;
+  // What the button does, with `$$input` standing for the fields as an object.
+  actions: WidgetAction[];
+  // What the board says when it stored what was sent: the form waits for this
+  // to arrive with something in it before it lets go of what was typed, and
+  // then empties. Without it the form empties as soon as it has sent — which is
+  // only right where nothing can refuse it.
+  saved?: FacadeWidgetSource;
+  // What the board says when it did not store it, read like a notice: arriving
+  // with something in it, the form keeps what was typed and shows the reason.
+  refused?: FacadeWidgetSource[];
+  // Run once the board says it was stored: leaving the page, say.
+  afterSave?: WidgetAction[];
+};
+
 export type StatusIndicatorWidget = {
   type: "status-indicator";
   source: FacadeWidgetSource;
@@ -320,6 +390,76 @@ export type TextWidget = {
   // of it. Either way an address taken from a value is a link only if it is a
   // web address (http or https).
   href?: string;
+  // Makes the text something to open inside the facade — a headline in a list
+  // that opens its article — drawn as a link rather than a button, which is
+  // what a reader of a site expects of one: the accent colour, underlined
+  // under the pointer, reached by Tab and followed with Enter. Runs like a
+  // button's. With actions, `href` is not followed.
+  action?: FacadeWidgetAction;
+  actions?: WidgetAction[];
+  // Bold, for a value that heads what follows it — a headline over its byline.
+  bold?: boolean;
+};
+
+// A document written in Markdown, shown as one: headings, paragraphs, lists,
+// emphasis, quotes, code and links. Read like `text` — from a service, from
+// facade state or as a literal — so the same article a query returns as a
+// string is shown formatted rather than as the characters it was written in.
+//
+// What the document says is somebody's writing, not the board's, so it can
+// make nothing the page would execute: it is rendered to elements rather than
+// to an HTML string, HTML inside it is shown as the text it is, and a link or
+// a picture in it is kept only if it is a web address (http or https). A link
+// opens in a new tab, as a `text` link does.
+export type MarkdownWidget = {
+  type: "markdown";
+  source?: FacadeWidgetSource;
+  value?: FacadeStateRef | string;
+  // Shown, muted, while there is no document.
+  placeholder?: string;
+  // The size of the body text, in pixels; headings are sized from it.
+  // Default 14.
+  fontSize?: number;
+};
+
+// A picture, from an address.
+//
+// The address is `src` — written, or a repeat item's ("{{item.imageUrl}}") —
+// or, where `src` is absent or empty, whatever `source` names. Only a web
+// address (http or https) or a raster picture written inline
+// (data:image/png|jpeg|webp|gif) is shown: an address is often a service's to
+// say, and a picture is not a way to reach anything else.
+//
+// `title` and `subtitle` are drawn over the bottom of the picture on a
+// darkening gradient, which is what makes it a slide or a teaser rather than
+// an illustration. With no picture to draw over they still show, on a plain
+// tinted ground, so a list of articles of which some have pictures keeps one
+// shape; a picture with nothing to say and nothing to show is left out.
+//
+// With `actions` it is something to open: clickable, focusable and pressed
+// with Enter or Space, the way a button is.
+export type ImageWidget = {
+  type: "image";
+  src?: string;
+  source?: FacadeWidgetSource;
+  // What the picture shows, for somebody who cannot see it. Absent, it is
+  // treated as decoration, which is right where the title already says it.
+  alt?: string;
+  // Width over height: 1.5, or "16/9". Keeps the space the picture takes
+  // before it has loaded, and gives every slide of a carousel one shape.
+  // Absent, the picture's own proportions.
+  aspect?: number | string;
+  // How a picture of other proportions fills that space: "cover" crops it
+  // (default), "contain" shows all of it.
+  fit?: "cover" | "contain";
+  // A fixed height instead of a proportion, in pixels or CSS.
+  height?: number | string;
+  // Rounding of the corners, in pixels. Default 8.
+  radius?: number;
+  title?: string;
+  subtitle?: string;
+  action?: FacadeWidgetAction;
+  actions?: WidgetAction[];
 };
 
 export type ButtonWidget = {
@@ -589,6 +729,22 @@ export type RepeatWidget = {
   // for whoever the source sends no rows — a member, or a meeting with no dates
   // yet.
   frame?: RepeatFrame;
+  // How the items are shown. "list" (default) lays them all out, as
+  // `columns` and `direction` say. "carousel" shows one at a time, full
+  // width, with arrows, a dot per item, swiping and the arrow keys to move
+  // between them — the newest few articles on a front page, the pictures of
+  // one thing. A slide is the template, so it is any widget, not only a
+  // picture. It never moves by itself: a person reading one item is not
+  // interrupted by the next.
+  //
+  // A way of showing a repeat rather than a widget of its own, because what is
+  // shown and where it comes from are the same either way; only how many are
+  // on screen at once differs. `columns`, `direction`, `wrap` and `stripe` are
+  // about laying items out side by side and do not apply to a carousel.
+  display?: "list" | "carousel";
+  // A carousel goes from its last item back to its first, and the other way.
+  // Default false: a front page of three has an end.
+  loop?: boolean;
 };
 
 // `padding` is room between the border and the items, `radius` rounds the
@@ -838,8 +994,11 @@ export type FacadeWidget =
   | TextInputWidget
   | JsonInputWidget
   | EditorWidget
+  | FormWidget
   | StatusIndicatorWidget
   | TextWidget
+  | MarkdownWidget
+  | ImageWidget
   | ButtonWidget
   | QrCodeWidget
   | FilePickWidget
@@ -961,7 +1120,45 @@ export type FacadePanel = {
   // a board edited since, or a member sent only part of the facade, should
   // lose an arrangement rather than a panel.
   detailOf?: string;
+  // How a detail is shown where the screen could put it beside its master.
+  // "beside", the default, is that. "page" opens it in place of the facade, as
+  // a phone always does: with a bar back to its master, and the browser's own
+  // back button taking the same step. An article is a page to read, not a
+  // column beside the list it was picked from.
+  //
+  // Only for a detail: without `detailOf` there is nothing to go back to, and
+  // the panel is shown like any other. A detail of a page opens with it, beside
+  // it, unless it is a page itself.
+  opens?: "beside" | "page";
 } & FacadeAudience;
+
+// The accents a facade may choose, by name. Names rather than colours: each is
+// a pair, one for a light screen and one for a dark one, and the colour drawn
+// on it, so a board that picks one keeps working in both and its buttons stay
+// legible.
+export type FacadeAccent =
+  | "blue"
+  | "teal"
+  | "green"
+  | "amber"
+  | "red"
+  | "rose"
+  | "violet";
+
+// How the facade looks, where the app's own look is not the one wanted: a site
+// has a colour of its own, reads in a font meant for reading, and keeps its
+// lines short. Names rather than CSS, so a board says what it wants and the
+// host decides how — light and dark, desktop and phone.
+export type FacadeTheme = {
+  // The colour of what a person acts on: buttons, links, the chosen tab, the
+  // carousel's dots. Absent, the app's own accent.
+  accent?: FacadeAccent;
+  // The facade's type. "mono" is what a facade without a theme is drawn in.
+  font?: "sans" | "serif" | "mono";
+  // The widest the facade gets, in pixels, centred in a wider window: a column
+  // of text a reader can follow. Absent, it fills the window.
+  maxWidth?: number;
+};
 
 // One face of a facade: the panels a person sees while it is chosen.
 //
@@ -1034,4 +1231,14 @@ export type FacadeDescriptor = {
   defaultTab?: string;
   // Toasts raised from what services say, instead of rows kept free for them.
   notices?: FacadeNotice[];
+  // The facade's own look: accent, font and the width of its column.
+  theme?: FacadeTheme;
+  // The state keys a link to the board may set, beside the panel it opens:
+  // `…&panel=article&articleId=<id>` opens the article page with `articleId`
+  // already set, so `init` loads that article through `{ "$state": … }`. A key
+  // not listed here is never read from an address, and the address follows
+  // the facade — opening a panel or changing one of these rewrites it, so what
+  // a reader is looking at is what they copy. Only where the address is a
+  // link to the board: a shared board's page, not the playground.
+  linkable?: string[];
 };

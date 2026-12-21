@@ -9,6 +9,7 @@ import {
   useFacadeState,
 } from "../FacadeStateContext";
 import { CollapsibleSection } from "./CollapsibleSection";
+import { RepeatCarousel } from "./RepeatCarousel";
 import { useNotificationValue } from "./renderers/StatusIndicatorRenderer";
 import { interpolateTemplate } from "../itemTemplate";
 import { useMissingServices } from "../serviceNotifications";
@@ -179,6 +180,44 @@ export function LayoutNode({
     const frame = repeat.frame;
     if (frame && items.length === 0) {
       return null;
+    }
+
+    if (repeat.display === "carousel") {
+      // Nothing to show is nothing drawn: an empty carousel would be arrows
+      // and dots around a gap.
+      if (items.length === 0) {
+        return null;
+      }
+      const carousel = (
+        <RepeatCarousel
+          loop={repeat.loop}
+          slides={items.map((it, i) => (
+            <LayoutNode
+              key={i}
+              item={interpolateTemplate(repeat.template, it) as LayoutItem}
+              boardContext={boardContext}
+              panelContext={panelContext}
+              site={childSite(site, "template")}
+            />
+          ))}
+        />
+      );
+      return frame ? (
+        <div
+          style={{
+            border: "1px solid hsl(var(--border))",
+            borderRadius: frame.radius ?? 8,
+            padding: frame.padding ?? 8,
+            maxWidth: frame.maxWidth,
+            boxSizing: "border-box",
+            minWidth: 0,
+          }}
+        >
+          {carousel}
+        </div>
+      ) : (
+        <div style={{ minWidth: 0 }}>{carousel}</div>
+      );
     }
 
     return (

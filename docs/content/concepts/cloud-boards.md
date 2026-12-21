@@ -706,6 +706,10 @@ Stopping the original and deploying the fork stays the user's call.
   and is not a credential (`views/cloud/sharedLink.ts`). A client never sends a
   token to a coordinator the person does not already keep: a link naming any
   other host asks first, otherwise a link would be a way to collect tokens.
+  A shared board's address is always its link, however it was opened, and may
+  also name what its facade opens on — a panel, and the state keys the facade
+  declares `linkable` (`facade/link.ts`): `…&panel=article&articleId=<id>`.
+  The facade keeps it saying what is open, so the address bar is a link to it.
 - **Coordinators themselves** are `{ name, url }` pairs in `localStorage` under
   `hkp-coordinators` (`hkp-frontend/src/common.tsx`), managed in the
   Manage-coordinators dialog. The same host also serves runtimes, so it appears

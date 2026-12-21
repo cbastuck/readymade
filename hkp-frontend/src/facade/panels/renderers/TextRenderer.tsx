@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { TextWidget } from "../../types";
 import { extractText } from "../../readValue";
 import { copyToClipboard } from "hkp-frontend/src/clipboard";
@@ -6,6 +12,7 @@ import { WidgetRendererProps } from "../widgetRegistry";
 import { usePressFeedback } from "../../pressFeedback";
 import { useNotificationValue } from "./StatusIndicatorRenderer";
 import { useFacadeState } from "../../FacadeStateContext";
+import { useWidgetActions } from "../../useWidgetActions";
 import {
   isUserRef,
   resolveUserRef,
@@ -29,7 +36,8 @@ import {
  * a widget of its own: a value whose point is to be taken somewhere else is
  * `copyable`, a value laid out in characters — ASCII art, a table a service
  * drew itself — sets `wrap: false` so its columns survive a narrow panel, and a
- * value that names something to open carries an `href`.
+ * value that names something to open carries an `href` — or `actions`, when
+ * what it opens is in the facade itself: a headline that opens its article.
  *
  * With no source it is a fixed line of prose, which is the same widget with
  * nothing ever arriving to replace the placeholder.
@@ -111,6 +119,7 @@ export function TextRenderer({
   const said = useNotificationValue(boardContext, widget.source);
   const { state } = useFacadeState();
   const identity = useFacadeIdentity(boardContext);
+  const { run, prompt } = useWidgetActions(boardContext);
   // A value of the facade's own — state another widget published, or who is
   // looking — is shown in place of what the service says.
   const own = isUserRef(widget.value)
@@ -130,8 +139,14 @@ export function TextRenderer({
   // A link only where there is both somewhere to go and something to click.
   // Offering a stood-in placeholder as a link is worse than plain text: it
   // dresses up an absent value as something to open.
-  const href = linkTarget(widget.href, isPlaceholder ? "" : (text ?? ""));
-  const links = !!href && !!shown.trim() && !standingIn;
+  const opens =
+    !!(widget.action || widget.actions?.length) &&
+    !!shown.trim() &&
+    !standingIn;
+  const href = opens
+    ? undefined
+    : linkTarget(widget.href, isPlaceholder ? "" : (text ?? ""));
+  const links = opens || (!!href && !!shown.trim() && !standingIn);
 
   const customColor = widget.color?.trim() || undefined;
   const body = (
@@ -148,6 +163,7 @@ export function TextRenderer({
               ? "var(--hkp-accent)"
               : TONES[widget.tone ?? "normal"],
         fontSize: widget.fontSize ?? 13,
+        fontWeight: widget.bold ? 700 : undefined,
         fontFamily: widget.mono ? "var(--font-mono, monospace)" : undefined,
         // A message is prose, not a cell: it wraps, and keeps the line breaks a
         // service put in it. A value that is laid out in characters does not
@@ -171,11 +187,38 @@ export function TextRenderer({
     </div>
   );
 
-  const linked = links ? (
+  const open = () => {
+    void run({ action: widget.action, actions: widget.actions });
+  };
+  // Enter alone, as on a link: Space scrolls the page a reader is on.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      open();
+    }
+  };
+
+  const linked = opens ? (
+    <span
+      role="link"
+      tabIndex={0}
+      className="hkp-facade-link"
+      onClick={open}
+      onKeyDown={onKeyDown}
+      style={{
+        display: "block",
+        minWidth: 0,
+        flex: widget.copyable ? 1 : undefined,
+      }}
+    >
+      {body}
+    </span>
+  ) : links ? (
     <a
       href={href}
       target="_blank"
       rel="noreferrer noopener"
+      className="hkp-facade-link"
       // The colour is the body's, so that a tone the board set still applies;
       // this element is the click target and nothing more.
       style={{
@@ -192,7 +235,12 @@ export function TextRenderer({
   );
 
   if (!widget.copyable) {
-    return linked;
+    return (
+      <>
+        {linked}
+        {prompt}
+      </>
+    );
   }
 
   return (
@@ -208,6 +256,7 @@ export function TextRenderer({
     >
       {linked}
       <CopyButton value={isPlaceholder ? "" : (text ?? "")} />
+      {prompt}
     </div>
   );
 }

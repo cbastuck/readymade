@@ -3,7 +3,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppModeState, useTwoFingerHold } from "../appMode";
-import { HISTORY_KEY as DETAIL_HISTORY_KEY } from "../MobileFacadeView";
+import { HISTORY_KEY as DETAIL_HISTORY_KEY } from "../../../../facade/detailStack";
 
 /**
  * App mode: the facade on the whole screen, left again with the system's back
